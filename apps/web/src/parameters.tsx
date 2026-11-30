@@ -1,9 +1,12 @@
-import { DEFAULT_PARAMS, FIELD_RULES, defaultTaxProfile, type InputIssue, type InvestmentParams, type NumericField, type Section } from '@immobil/core';
+import { defaultBuyRent, DEFAULT_PARAMS, FIELD_RULES, defaultTaxProfile, type AppSection, type InputIssue, type InvestmentParams, type NumericField, type ScenarioInputs, type Section } from '@immobil/core';
 import { currency, plainText, translator, type Language } from '@immobil/i18n';
 
 /** Parametri iniziali di una sezione: valori di esempio e profilo fiscale del Paese. */
 export const freshParams = (section: Section): InvestmentParams => section === 'generic' ? { ...DEFAULT_PARAMS }
   : { ...DEFAULT_PARAMS, taxProfile: defaultTaxProfile(section) };
+/** Come freshParams, comprese le sezioni Comprare o affittare. */
+export const freshInputs = (section: AppSection): ScenarioInputs => section === 'buy_rent_italy' ? defaultBuyRent('italy')
+  : section === 'buy_rent_germany' ? defaultBuyRent('germany') : freshParams(section);
 
 export const fieldLabels: Record<NumericField, string> = {
   valore_immobile: 'property_value', costo_acquisto: 'purchase_cost', costo_ristrutturazione: 'renovation_cost',

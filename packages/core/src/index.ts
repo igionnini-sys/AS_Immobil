@@ -1,7 +1,9 @@
-import { acquisitionTax, annualFiscal, fiscalIssues, GERMANY_PRIVATE_SALE_YEARS, germanyPrivateSaleTax2026, parseTaxProfile, type FiscalYear, type TaxProfile } from './fiscal';
+import { acquisitionTax, annualFiscal, fiscalIssues, GERMANY_PRIVATE_SALE_YEARS, germanyPrivateSaleTax2026, parseTaxProfile, sectionOf, type FiscalYear, type Section, type TaxProfile } from './fiscal';
+import { BUY_RENT_MODEL_VERSION, parseBuyRent, validateBuyRent, type BuyRentParams } from './buyRent';
 export * from './fiscal';
+export * from './buyRent';
 export const MODEL_VERSION = '3.3.0';
-/** Plusvalenza immobiliare tassabile se la vendita avviene entro 5 anni (art. 67 TUIR). */
+/** Plusvalenza immobiliare tassabile per immobili «acquistati da non più di cinque anni» (art. 67 TUIR): anche a 5 anni esatti. */
 const ITALY_CAPITAL_GAIN_YEARS = 5, ITALY_CAPITAL_GAIN_RATE = 0.26;
 /** Soglie oltre le quali un'aliquota italiana è probabilmente un errore di inserimento. */
 const ITALY_MAX_IMU_PERMILLE = 11.4, ITALY_MAX_SURTAX_PERCENT = 4.5;
@@ -118,6 +120,21 @@ export function parseParams(value: unknown): InvestmentParams {
   if (source.taxProfile !== undefined) result.taxProfile = parseTaxProfile(source.taxProfile);
   return result;
 }
+
+/** Sezioni dell'app, divise in due aree: investimento in affitto (generale, Italia, Germania) e comprare o affittare (Italia, Germania). */
+export type BuyRentSection = 'buy_rent_italy' | 'buy_rent_germany';
+export type AppSection = Section | BuyRentSection;
+export const INVESTMENT_SECTIONS: readonly Section[] = ['generic', 'italy', 'germany'];
+export const BUY_RENT_SECTIONS: readonly BuyRentSection[] = ['buy_rent_italy', 'buy_rent_germany'];
+export const APP_SECTIONS: readonly AppSection[] = [...INVESTMENT_SECTIONS, ...BUY_RENT_SECTIONS];
+export const isBuyRentSection = (section: AppSection): section is BuyRentSection => section.startsWith('buy_rent_');
+export type ScenarioInputs = InvestmentParams | BuyRentParams;
+export const isBuyRent = (inputs: ScenarioInputs): inputs is BuyRentParams => (inputs as Partial<BuyRentParams>).kind === 'buy_rent';
+export const scenarioSection = (inputs: ScenarioInputs): AppSection => isBuyRent(inputs) ? `buy_rent_${inputs.country}` : sectionOf(inputs);
+export const modelVersionOf = (inputs: ScenarioInputs): string => isBuyRent(inputs) ? BUY_RENT_MODEL_VERSION : MODEL_VERSION;
+const isBuyRentData = (value: unknown) => !!value && typeof value === 'object' && (value as Record<string, unknown>).kind === 'buy_rent';
+export const validateScenarioInputs = (value: unknown): unknown[] => isBuyRentData(value) ? validateBuyRent(value) : validateParams(value);
+export const parseScenarioInputs = (value: unknown): ScenarioInputs => isBuyRentData(value) ? parseBuyRent(value) : parseParams(value);
 
 export type IrrStatus = 'ok' | 'same_sign' | 'ambiguous' | 'no_convergence' | 'invalid';
 /** positiveOnly: i flussi cambiano segno più volte e si riporta l'unico TIR positivo garantito dal criterio di Norström. */
@@ -278,7 +295,7 @@ export function calculateInvestment(input: InvestmentParams) {
     if (cedolare && profile.renegotiateRent && p.tipo_adeguamento === 'property_value' && p.anni_investimento > interval
       && interval % ITALY_CONTRACT_YEARS_CONCORDATO !== 0 && interval % ITALY_CONTRACT_YEARS_FREE !== 0) warnings.push('italy_renegotiation_mid_contract');
     if (p.periodo_sfitto_perc > 0) warnings.push('italy_vacancy_imu_estimate');
-    if (p.anni_investimento < ITALY_CAPITAL_GAIN_YEARS) {
+    if (p.anni_investimento <= ITALY_CAPITAL_GAIN_YEARS) {
       // Costo fiscale: prezzo, lavori, oneri accessori e imposte d'acquisto; prezzo di vendita al netto della commissione.
       const basis = (p.costo_acquisto || p.valore_immobile) + p.costo_ristrutturazione + p.commissione_iniziale + acquisitionExtras;
       capitalGainTaxEstimate = Math.max(0, finalNominal - p.commissione_finale - basis) * ITALY_CAPITAL_GAIN_RATE;

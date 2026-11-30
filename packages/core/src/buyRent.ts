@@ -1,0 +1,385 @@
+/** Comprare casa con mutuo o restare in affitto: confronto fra due famiglie con lo stesso risparmio annuo.
+ * Il proprietario paga rata e costi della casa, l'inquilino il canone; ciascuno investe in un ETF ciò che avanza
+ * (o vende quote se manca). A ogni anno si confrontano i patrimoni come se tutto venisse liquidato.
+ * Modello derivato dal foglio Comprare_vs_Affittare.xlsx, con regole 2026 per Italia e Germania: fonti e limiti in docs/FISCALITA.md.
+ */
+export const BUY_RENT_MODEL_VERSION = '1.1.0';
+export type BuyRentCountry = 'italy' | 'germany';
+
+export interface BuyRentParams {
+  kind: 'buy_rent';
+  /** Paese dell'immobile e della residenza: decide imposte d'acquisto, detrazioni, regole dell'affitto e tassazione dell'ETF. */
+  country: BuyRentCountry;
+  /** Risparmio annuo disponibile per entrambi prima di rata o canone, al valore del primo anno; cresce con l'inflazione. */
+  risparmio_annuo: number;
+  prezzo_acquisto: number;
+  /** Italia: rendita catastale non rivalutata, base del prezzo-valore e dell'IMU. */
+  rendita_catastale: number;
+  prima_casa: boolean;
+  abitazione_principale: boolean;
+  venditore_impresa: boolean;
+  prezzo_valore: boolean;
+  /** Germania: Grunderwerbsteuer del Land, in percentuale del prezzo. */
+  imposta_trasferimento_perc: number;
+  /** Notaio dell'atto; in Germania comprende il registro fondiario (Grundbuch). */
+  notaio_acquisto: number;
+  /** Notaio dell'atto di mutuo; in Germania iscrizione della Grundschuld. */
+  notaio_mutuo: number;
+  agenzia_acquisto_perc: number;
+  perizia_istruttoria: number;
+  ristrutturazione: number;
+  /** Italia: detrazione ristrutturazioni in 10 rate. Germania: riduzione §35c EStG per lavori energetici, in 3 anni. */
+  detrazione_ristrutturazione_perc: number;
+  rivalutazione_perc: number;
+  costi_vendita_perc: number;
+  quota_finanziata_perc: number;
+  tasso_mutuo_perc: number;
+  durata_mutuo_anni: number;
+  polizza_incendio: number;
+  /** Italia: spese condominiali ordinarie. Germania: Nebenkosten ripartibili, Grundsteuer compresa, pagate anche dall'inquilino. */
+  spese_condominiali: number;
+  /** Italia: le spese condominiali ordinarie sono pagate anche dall'inquilino. In Germania vale sempre (BetrKV). */
+  condominio_inquilino: boolean;
+  manutenzione_perc: number;
+  /** Italia: assicurazione RC. Germania: Hausgeld non ripartibile sull'inquilino (amministrazione). Solo per chi compra. */
+  assicurazione_rc: number;
+  imu_permille: number;
+  inflazione_perc: number;
+  /** Canone mensile; in Germania il canone freddo (Kaltmiete). */
+  canone_mensile: number;
+  crescita_canone_perc: number;
+  /** Italia: il locatore sceglie la cedolare, niente registro né ISTAT fino al cambio di casa. */
+  cedolare_locatore: boolean;
+  detrazione_affitto: number;
+  anni_detrazione_affitto: number;
+  mensilita_cauzione: number;
+  mensilita_agenzia_affitto: number;
+  anni_cambio_casa: number;
+  costo_trasloco: number;
+  rendimento_etf_perc: number;
+  /** Italia: 26%. Germania: Abgeltungsteuer e Soli (26,375%), più l'eventuale Kirchensteuer. */
+  tassazione_etf_perc: number;
+  /** Germania: Teilfreistellung degli ETF azionari (30%). */
+  teilfreistellung_perc: number;
+  /** Germania: Basiszins della Vorabpauschale (3,20% nel 2026). */
+  basiszins_perc: number;
+  /** Germania: Sparerpauschbetrag annuo (1.000 EUR, 2.000 EUR per coppie con dichiarazione congiunta). */
+  sparerpauschbetrag: number;
+  anni: number;
+}
+export type BuyRentNumericField = { [K in keyof BuyRentParams]: BuyRentParams[K] extends number ? K : never }[keyof BuyRentParams];
+export type BuyRentBooleanField = { [K in keyof BuyRentParams]: BuyRentParams[K] extends boolean ? K : never }[keyof BuyRentParams];
+
+/** Valori di esempio del foglio originale; il canone è il 6,6% lordo annuo del prezzo. */
+export const DEFAULT_BUY_RENT: BuyRentParams = {
+  kind: 'buy_rent', country: 'italy', risparmio_annuo: 25000,
+  prezzo_acquisto: 250000, rendita_catastale: 800, prima_casa: true, abitazione_principale: true,
+  venditore_impresa: false, prezzo_valore: true, imposta_trasferimento_perc: 0, notaio_acquisto: 2500, notaio_mutuo: 1200,
+  agenzia_acquisto_perc: 3.66, perizia_istruttoria: 1500, ristrutturazione: 15000, detrazione_ristrutturazione_perc: 50,
+  rivalutazione_perc: 2, costi_vendita_perc: 3,
+  quota_finanziata_perc: 80, tasso_mutuo_perc: 3.5, durata_mutuo_anni: 25, polizza_incendio: 150,
+  spese_condominiali: 1000, condominio_inquilino: true, manutenzione_perc: 1, assicurazione_rc: 100, imu_permille: 10.6,
+  inflazione_perc: 2,
+  canone_mensile: 1375, crescita_canone_perc: 2, cedolare_locatore: true, detrazione_affitto: 150, anni_detrazione_affitto: 10,
+  mensilita_cauzione: 3, mensilita_agenzia_affitto: 1, anni_cambio_casa: 10, costo_trasloco: 2000,
+  rendimento_etf_perc: 7, tassazione_etf_perc: 26, teilfreistellung_perc: 0, basiszins_perc: 0, sparerpauschbetrag: 0, anni: 30,
+};
+/** Esempio tedesco: casa abitata dal proprietario in Nordrhein-Westfalen, canone freddo pari al 3,8% lordo del prezzo.
+ * Notaio e Grundbuch 1,5% del prezzo, quota acquirente dell'agenzia 3,57%, nessuna provvigione sull'affitto (Bestellerprinzip). */
+export const DEFAULT_BUY_RENT_GERMANY: BuyRentParams = {
+  ...DEFAULT_BUY_RENT, country: 'germany', risparmio_annuo: 30000,
+  prezzo_acquisto: 350000, rendita_catastale: 0, prima_casa: false, abitazione_principale: true, venditore_impresa: false, prezzo_valore: false,
+  imposta_trasferimento_perc: 6.5, notaio_acquisto: 5250, notaio_mutuo: 800, agenzia_acquisto_perc: 3.57, perizia_istruttoria: 0,
+  ristrutturazione: 15000, detrazione_ristrutturazione_perc: 0, costi_vendita_perc: 3.57, durata_mutuo_anni: 30, polizza_incendio: 0,
+  spese_condominiali: 2400, condominio_inquilino: true, assicurazione_rc: 400, imu_permille: 0,
+  canone_mensile: 1100, cedolare_locatore: false, detrazione_affitto: 0, anni_detrazione_affitto: 0, mensilita_agenzia_affitto: 0,
+  tassazione_etf_perc: 26.375, teilfreistellung_perc: 30, basiszins_perc: 3.2, sparerpauschbetrag: 1000,
+};
+export const defaultBuyRent = (country: BuyRentCountry): BuyRentParams => ({ ...(country === 'germany' ? DEFAULT_BUY_RENT_GERMANY : DEFAULT_BUY_RENT) });
+
+/** Grunderwerbsteuer 2026 per Land (percentuale del prezzo). Da verificare presso il Ministero delle finanze del Land prima del rogito. */
+export const GERMAN_TRANSFER_TAX_2026: Record<string, number> = {
+  'Baden-Württemberg': 5, Bayern: 3.5, Berlin: 6, Brandenburg: 6.5, Bremen: 5.5, Hamburg: 5.5, Hessen: 6, 'Mecklenburg-Vorpommern': 6,
+  Niedersachsen: 5, 'Nordrhein-Westfalen': 6.5, 'Rheinland-Pfalz': 5, Saarland: 6.5, Sachsen: 5.5, 'Sachsen-Anhalt': 5,
+  'Schleswig-Holstein': 6.5, Thüringen: 5,
+};
+
+// Percentuali 0–100, IMU in per mille, importi in euro.
+export const BUY_RENT_RULES: Record<BuyRentNumericField, { min: number; max: number; integer?: boolean }> = {
+  risparmio_annuo: { min: 0, max: 1e9 }, prezzo_acquisto: { min: 5000, max: 1e10 }, rendita_catastale: { min: 0, max: 1e8 },
+  imposta_trasferimento_perc: { min: 0, max: 15 },
+  notaio_acquisto: { min: 0, max: 1e8 }, notaio_mutuo: { min: 0, max: 1e8 }, agenzia_acquisto_perc: { min: 0, max: 20 },
+  perizia_istruttoria: { min: 0, max: 1e8 }, ristrutturazione: { min: 0, max: 1e10 }, detrazione_ristrutturazione_perc: { min: 0, max: 100 },
+  rivalutazione_perc: { min: -20, max: 50 }, costi_vendita_perc: { min: 0, max: 20 },
+  quota_finanziata_perc: { min: 0, max: 100 }, tasso_mutuo_perc: { min: 0, max: 30 }, durata_mutuo_anni: { min: 1, max: 40, integer: true },
+  polizza_incendio: { min: 0, max: 1e7 }, spese_condominiali: { min: 0, max: 1e8 }, manutenzione_perc: { min: 0, max: 20 },
+  assicurazione_rc: { min: 0, max: 1e7 }, imu_permille: { min: 0, max: 30 }, inflazione_perc: { min: -5, max: 50 },
+  canone_mensile: { min: 0, max: 1e8 }, crescita_canone_perc: { min: -20, max: 50 }, detrazione_affitto: { min: 0, max: 1e5 },
+  anni_detrazione_affitto: { min: 0, max: 60, integer: true },
+  // La cauzione non può superare tre mensilità: art. 11 L. 392/1978, §551 BGB (tre canoni freddi).
+  mensilita_cauzione: { min: 0, max: 3 }, mensilita_agenzia_affitto: { min: 0, max: 12 },
+  anni_cambio_casa: { min: 1, max: 60, integer: true }, costo_trasloco: { min: 0, max: 1e7 },
+  rendimento_etf_perc: { min: -20, max: 50 }, tassazione_etf_perc: { min: 0, max: 100 },
+  teilfreistellung_perc: { min: 0, max: 100 }, basiszins_perc: { min: 0, max: 20 }, sparerpauschbetrag: { min: 0, max: 1e6 },
+  anni: { min: 1, max: 60, integer: true },
+};
+const BOOLEAN_FIELDS: BuyRentBooleanField[] = ['prima_casa', 'abitazione_principale', 'venditore_impresa', 'prezzo_valore', 'condominio_inquilino', 'cedolare_locatore'];
+/** Campi che contano solo in un Paese: negli altri sono ignorati dal calcolo e nascosti nell'interfaccia. */
+export const BUY_RENT_COUNTRY_FIELDS: Record<BuyRentCountry, (keyof BuyRentParams)[]> = {
+  italy: ['rendita_catastale', 'prima_casa', 'abitazione_principale', 'venditore_impresa', 'prezzo_valore', 'polizza_incendio',
+    'condominio_inquilino', 'imu_permille', 'cedolare_locatore', 'detrazione_affitto', 'anni_detrazione_affitto'],
+  germany: ['imposta_trasferimento_perc', 'teilfreistellung_perc', 'basiszins_perc', 'sparerpauschbetrag'],
+};
+export const buyRentFieldApplies = (field: keyof BuyRentParams, country: BuyRentCountry) =>
+  !BUY_RENT_COUNTRY_FIELDS[country === 'italy' ? 'germany' : 'italy'].includes(field);
+
+/** Campi introdotti con la scelta del Paese: le bozze precedenti sono italiane e li ricevono con i valori italiani. */
+const LEGACY_FIELDS: (keyof BuyRentParams)[] = ['country', 'imposta_trasferimento_perc', 'teilfreistellung_perc', 'basiszins_perc', 'sparerpauschbetrag'];
+const withLegacy = (data: Record<string, unknown>) => data.country === undefined
+  ? { ...Object.fromEntries(LEGACY_FIELDS.map(key => [key, DEFAULT_BUY_RENT[key]])), ...data } : data;
+
+export interface BuyRentIssue { field: keyof BuyRentParams; code: 'range' | 'integer' | 'boolean' | 'required' }
+export function validateBuyRent(value: unknown): BuyRentIssue[] {
+  const data = withLegacy(value && typeof value === 'object' ? value as Record<string, unknown> : {});
+  const issues: BuyRentIssue[] = [];
+  if (data.kind !== 'buy_rent') issues.push({ field: 'kind', code: 'required' });
+  if (data.country !== 'italy' && data.country !== 'germany') issues.push({ field: 'country', code: 'required' });
+  for (const [field, rule] of Object.entries(BUY_RENT_RULES)) {
+    const v = data[field];
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < rule.min || v > rule.max) issues.push({ field: field as BuyRentNumericField, code: 'range' });
+    else if (rule.integer && !Number.isInteger(v)) issues.push({ field: field as BuyRentNumericField, code: 'integer' });
+  }
+  for (const field of BOOLEAN_FIELDS) if (typeof data[field] !== 'boolean') issues.push({ field, code: 'boolean' });
+  // Il prezzo-valore usa la rendita: senza rendita non si può calcolare il registro.
+  if (data.country === 'italy' && data.prezzo_valore === true && data.venditore_impresa === false && data.rendita_catastale === 0) issues.push({ field: 'rendita_catastale', code: 'required' });
+  return issues;
+}
+export function parseBuyRent(value: unknown): BuyRentParams {
+  const issues = validateBuyRent(value);
+  if (issues.length) throw new Error(`INVALID_BUY_RENT:${issues.map(i => i.field).join(',')}`);
+  const source = withLegacy(value as Record<string, unknown>);
+  return Object.fromEntries(Object.keys(DEFAULT_BUY_RENT).map(key => [key, source[key]])) as unknown as BuyRentParams;
+}
+
+/** Aliquote e importi fissi 2026. Italia: Agenzia delle Entrate, guide all'acquisto della casa e ai mutui. Germania: GrEStG, EStG, InvStG. */
+const RULES = {
+  registerFirstHome: 0.02, registerOther: 0.09, registerMinimum: 1000, registerFixedWithVat: 200,
+  vatFirstHome: 0.04, vatOther: 0.10,
+  mortgageCadastralPrivate: 100, mortgageCadastralWithVat: 400,
+  /** Bollo 230 € e tassa ipotecaria 90 €: dovuti con l'IVA, assorbiti dal registro proporzionale (art. 10 c. 3 D.Lgs. 23/2011). */
+  stampAndMortgageFeeWithVat: 320,
+  coefficientFirstHome: 110, coefficientOther: 120, revaluation: 1.05, imuCoefficient: 160,
+  substituteFirstHome: 0.0025, substituteOther: 0.02,
+  interestDeductionRate: 0.19, interestDeductionCap: 4000,
+  renovationInstalments: 10, renovationCap: 96000,
+  /** §35c EStG: 7% nell'anno di fine lavori e nel successivo, 6% nel terzo, su al massimo 200.000 EUR (riduzione massima 40.000 EUR). */
+  germanRenovationShares: [0.35, 0.35, 0.30], germanRenovationCap: 200000,
+  /** Metà del registro del 2% sul canone, a carico dell'inquilino. */
+  tenantRegistration: 0.01,
+  agencyVat: 1.22, etfStampDuty: 0.002,
+  /** Plusvalenza su immobili non adibiti ad abitazione principale, venduti entro 5 anni: sostitutiva 26%. */
+  capitalGainYears: 5, capitalGainRate: 0.26,
+  /** Vorabpauschale: 70% del Basiszins sul valore a inizio anno, al massimo l'aumento di valore dell'anno (§18 InvStG). */
+  vorabpauschaleShare: 0.7,
+};
+
+export interface BuyRentYear {
+  year: number; propertyValue: number;
+  mortgagePayment: number; interest: number; debt: number; interestDeduction: number; renovationDeduction: number;
+  condo: number; maintenance: number; insurance: number; imu: number;
+  /** Spesa netta dell'anno del proprietario; il risparmio residuo va nell'ETF. */
+  ownerOutflow: number; ownerInvested: number; ownerPortfolio: number;
+  rent: number; tenantRegistration: number; agencyAndMoving: number; rentDeduction: number; tenantCondo: number;
+  tenantOutflow: number; tenantInvested: number; tenantPortfolio: number;
+  /** Imposte annue sull'ETF pagate nell'anno: bollo in Italia, imposta sulla Vorabpauschale dell'anno prima in Germania. */
+  ownerEtfTax: number; tenantEtfTax: number;
+  capitalGainTax: number;
+  /** Patrimoni liquidati a fine anno: ETF al netto delle imposte, casa al netto di costi di vendita e debito, cauzione. */
+  ownerWealth: number; tenantWealth: number; advantage: number;
+  ownerWealthReal: number; tenantWealthReal: number; advantageReal: number;
+}
+export interface BuyRentResult {
+  modelVersion: string; country: BuyRentCountry; warnings: string[];
+  loan: number; monthlyPayment: number;
+  upfront: { registration: number; vat: number; mortgageAndCadastral: number; stampAndMortgageFee: number; mortgageSubstituteTax: number;
+    transferTax: number; taxes: number; notary: number; agency: number; mortgageCosts: number; accessory: number; accessoryPercent: number };
+  ownerInitial: number; tenantDeposit: number; tenantInitialInvestment: number; fiscalCost: number;
+  years: BuyRentYear[];
+  final: BuyRentYear;
+  /** Primo anno da cui il proprietario resta in vantaggio fino all'orizzonte; null se a fine periodo è in svantaggio. */
+  breakEvenYear: number | null;
+}
+/** excelParity riproduce il foglio originale senza le correzioni: serve solo a verificare la conversione. */
+export interface BuyRentOptions { excelParity?: boolean }
+
+interface EtfTaxRules { rate: number; stampDuty: number; exemption: number; baseRate: number; allowance: number; signedGain: boolean }
+/** ETF ad accumulazione con costo medio di carico. Italia: bollo annuo e 26% sulle plusvalenze realizzate.
+ * Germania: Teilfreistellung, Sparerpauschbetrag annuo e Vorabpauschale tassata a inizio dell'anno successivo,
+ * che aumenta il costo fiscale. Le minusvalenze non generano crediti d'imposta. */
+class EtfAccount {
+  units: number; cost = 100; private pendingVp = 0; private allowanceLeft = 0;
+  constructor(initial: number, private rules: EtfTaxRules) { this.units = initial / 100; }
+  /** Imposte da pagare a inizio anno, sottratte dal risparmio dell'anno. */
+  startYear(previousPrice: number): number {
+    this.allowanceLeft = this.rules.allowance;
+    if (this.rules.stampDuty > 0) return this.units * previousPrice * this.rules.stampDuty;
+    const taxable = this.pendingVp * (1 - this.rules.exemption), covered = Math.min(this.allowanceLeft, taxable);
+    this.allowanceLeft -= covered;
+    if (this.units > 0) this.cost = (this.units * this.cost + this.pendingVp) / this.units;
+    this.pendingVp = 0;
+    return this.rules.rate * (taxable - covered);
+  }
+  /** Acquisto o vendita al prezzo di fine anno; in vendita si incassa al netto dell'imposta sulla plusvalenza. */
+  trade(amount: number, price: number) {
+    if (amount > 0) {
+      const units = this.units + amount / price;
+      this.cost = (this.units * this.cost + amount) / units; this.units = units;
+      return;
+    }
+    const needed = -amount, gain = this.rules.signedGain ? price - this.cost : Math.max(0, price - this.cost);
+    const taxable = gain * (1 - this.rules.exemption);
+    let sold = needed / price;
+    if (taxable > 0 && sold * taxable > this.allowanceLeft) {
+      sold = (needed - this.rules.rate * this.allowanceLeft) / (price - this.rules.rate * taxable);
+      this.allowanceLeft = 0;
+    } else if (taxable > 0) this.allowanceLeft -= sold * taxable;
+    else sold = needed / (price - this.rules.rate * taxable);
+    this.units -= sold;
+  }
+  /** Vorabpauschale dell'anno sulle quote tenute dall'inizio alla fine dell'anno. */
+  endYear(startPrice: number, price: number, unitsAtStart: number) {
+    if (this.rules.baseRate <= 0) return;
+    const perUnit = Math.min(startPrice * this.rules.baseRate * RULES.vorabpauschaleShare, Math.max(0, price - startPrice));
+    this.pendingVp = perUnit * Math.max(0, Math.min(unitsAtStart, this.units));
+  }
+  /** Valore netto se tutto fosse venduto ora: la Vorabpauschale dell'anno non è dovuta sulle quote vendute. */
+  liquidation(price: number): number {
+    const taxable = Math.max(0, price - this.cost) * this.units * (1 - this.rules.exemption);
+    return this.units * price - this.rules.rate * (taxable > 0 ? Math.max(0, taxable - this.allowanceLeft) : taxable);
+  }
+}
+
+/** Rata mensile costante, come PMT di Excel. */
+function monthlyPayment(loan: number, annualRate: number, years: number): number {
+  if (loan === 0) return 0;
+  const r = annualRate / 12, n = years * 12;
+  return r === 0 ? loan / n : loan * r / (1 - (1 + r) ** -n);
+}
+/** Debito residuo dopo k rate mensili. */
+function balance(loan: number, annualRate: number, payment: number, k: number): number {
+  const r = annualRate / 12;
+  return r === 0 ? loan - payment * k : loan * (1 + r) ** k - payment * ((1 + r) ** k - 1) / r;
+}
+
+export function calculateBuyVsRent(input: BuyRentParams, options: BuyRentOptions = {}): BuyRentResult {
+  const p = parseBuyRent(input), parity = options.excelParity === true, italy = p.country === 'italy';
+  const pct = (value: number) => value / 100;
+  const inflation = 1 + pct(p.inflazione_perc);
+  const rate = pct(p.tasso_mutuo_perc), mortgageYears = p.durata_mutuo_anni;
+  const loan = p.prezzo_acquisto * pct(p.quota_finanziata_perc);
+  const payment = monthlyPayment(loan, rate, mortgageYears);
+  // In Germania il confronto riguarda la casa abitata dal proprietario: nessuna Spekulationssteuer alla vendita (§23 EStG).
+  const mainResidence = italy ? p.abitazione_principale : true;
+
+  // Italia: registro proporzionale da privato (prezzo-valore se richiesto), IVA e importi fissi da impresa. Germania: Grunderwerbsteuer.
+  const fromPrivate = !p.venditore_impresa;
+  const registerBase = fromPrivate && p.prezzo_valore
+    ? p.rendita_catastale * RULES.revaluation * (p.prima_casa ? RULES.coefficientFirstHome : RULES.coefficientOther) : p.prezzo_acquisto;
+  const registration = !italy ? 0 : fromPrivate ? Math.max(RULES.registerMinimum, registerBase * (p.prima_casa ? RULES.registerFirstHome : RULES.registerOther)) : RULES.registerFixedWithVat;
+  const vat = !italy || fromPrivate ? 0 : p.prezzo_acquisto * (p.prima_casa ? RULES.vatFirstHome : RULES.vatOther);
+  const mortgageAndCadastral = !italy ? 0 : fromPrivate ? RULES.mortgageCadastralPrivate : RULES.mortgageCadastralWithVat;
+  const stampAndMortgageFee = italy && (parity || !fromPrivate) ? RULES.stampAndMortgageFeeWithVat : 0;
+  const mortgageSubstituteTax = italy ? loan * (p.prima_casa ? RULES.substituteFirstHome : RULES.substituteOther) : 0;
+  const transferTax = italy ? 0 : p.prezzo_acquisto * pct(p.imposta_trasferimento_perc);
+  const taxes = registration + vat + mortgageAndCadastral + stampAndMortgageFee + mortgageSubstituteTax + transferTax;
+  const mortgageCosts = loan > 0 ? p.notaio_mutuo + p.perizia_istruttoria : 0;
+  const agency = p.prezzo_acquisto * pct(p.agenzia_acquisto_perc);
+  const accessory = taxes + p.notaio_acquisto + mortgageCosts + agency;
+  const ownerInitial = p.prezzo_acquisto - loan + accessory + p.ristrutturazione;
+  const tenantDeposit = p.canone_mensile * p.mensilita_cauzione;
+  const tenantInitialInvestment = ownerInitial - tenantDeposit;
+  // Costo fiscale per la plusvalenza: prezzo, imposte e oneri dell'acquisto e lavori; esclusi i costi del finanziamento.
+  const fiscalCost = p.prezzo_acquisto + registration + vat + mortgageAndCadastral + stampAndMortgageFee + transferTax + p.notaio_acquisto + agency + p.ristrutturazione;
+  const renovationBase = parity ? p.ristrutturazione : Math.min(p.ristrutturazione, italy ? RULES.renovationCap : RULES.germanRenovationCap);
+  const renovationCredit = (year: number) => italy
+    ? (year <= RULES.renovationInstalments ? renovationBase * pct(p.detrazione_ristrutturazione_perc) / RULES.renovationInstalments : 0)
+    : renovationBase * pct(p.detrazione_ristrutturazione_perc) * (RULES.germanRenovationShares[year - 1] ?? 0);
+  const imu = italy && !mainResidence ? p.rendita_catastale * RULES.revaluation * RULES.imuCoefficient * p.imu_permille / 1000 : 0;
+  const tenantPaysCondo = !italy || (p.condominio_inquilino && !parity);
+
+  const etfRules: EtfTaxRules = italy
+    ? { rate: pct(p.tassazione_etf_perc), stampDuty: RULES.etfStampDuty, exemption: 0, baseRate: 0, allowance: 0, signedGain: parity }
+    : { rate: pct(p.tassazione_etf_perc), stampDuty: 0, exemption: pct(p.teilfreistellung_perc), baseRate: pct(p.basiszins_perc), allowance: p.sparerpauschbetrag, signedGain: false };
+  const owner = new EtfAccount(0, etfRules), tenant = new EtfAccount(tenantInitialInvestment, etfRules);
+  let rent = 0, shortfall = tenantInitialInvestment < 0, previousPrice = 100;
+  const years: BuyRentYear[] = [];
+  for (let year = 1; year <= p.anni; year++) {
+    const index = inflation ** (year - 1), budget = p.risparmio_annuo * inflation ** year;
+    const price = 100 * (1 + pct(p.rendimento_etf_perc)) ** year;
+    const propertyValue = p.prezzo_acquisto * (1 + pct(p.rivalutazione_perc)) ** year;
+    const paying = year <= mortgageYears && loan > 0;
+    const mortgagePayment = paying ? payment * 12 : 0;
+    const debt = !paying || year >= mortgageYears ? 0 : Math.max(0, balance(loan, rate, payment, 12 * year));
+    const interest = paying ? mortgagePayment - (balance(loan, rate, payment, 12 * (year - 1)) - (year >= mortgageYears ? 0 : balance(loan, rate, payment, 12 * year))) : 0;
+    // In Germania gli interessi del mutuo sulla casa abitata non sono deducibili.
+    const interestDeduction = italy && mainResidence ? RULES.interestDeductionRate * Math.min(interest, RULES.interestDeductionCap) : 0;
+    const renovationDeduction = renovationCredit(year);
+    const condo = p.spese_condominiali * index;
+    const maintenance = p.prezzo_acquisto * pct(p.manutenzione_perc) * index;
+    // Italia: la polizza incendio e scoppio è richiesta dalla banca solo finché c'è il mutuo. In Germania è nelle Nebenkosten.
+    const fireInsured = italy && (parity ? year <= mortgageYears : paying);
+    const insurance = (p.assicurazione_rc + (fireInsured ? p.polizza_incendio : 0)) * index;
+    const ownerOutflow = mortgagePayment + condo + maintenance + insurance + imu - interestDeduction - renovationDeduction;
+
+    // Italia con cedolare: canone fermo fino al cambio di casa, poi riallineato al mercato. Germania: indicizzato ogni anno.
+    const marketRent = p.canone_mensile * 12 * (1 + pct(p.crescita_canone_perc)) ** (year - 1);
+    const moving = (year - 1) % p.anni_cambio_casa === 0;
+    rent = !italy || !p.cedolare_locatore || moving ? marketRent : rent;
+    const tenantRegistration = italy && !p.cedolare_locatore ? rent * RULES.tenantRegistration : 0;
+    const agencyAndMoving = moving ? rent / 12 * p.mensilita_agenzia_affitto * RULES.agencyVat + (year > 1 ? p.costo_trasloco : 0) : 0;
+    const rentDeduction = italy && year <= p.anni_detrazione_affitto ? p.detrazione_affitto : 0;
+    const tenantCondo = tenantPaysCondo ? condo : 0;
+    const tenantOutflow = rent + tenantRegistration + agencyAndMoving - rentDeduction + tenantCondo;
+
+    const step = (account: EtfAccount, outflow: number) => {
+      const tax = account.startYear(previousPrice), invested = budget - outflow - tax, unitsAtStart = account.units;
+      account.trade(invested, price);
+      account.endYear(previousPrice, price, unitsAtStart);
+      if (account.units < 0) shortfall = true;
+      return { tax, invested };
+    };
+    const ownerStep = step(owner, ownerOutflow), tenantStep = step(tenant, tenantOutflow);
+    previousPrice = price;
+
+    const saleNet = propertyValue * (1 - pct(p.costi_vendita_perc));
+    const capitalGainTax = !parity && !mainResidence && year <= RULES.capitalGainYears
+      ? RULES.capitalGainRate * Math.max(0, saleNet - fiscalCost) : 0;
+    const tenantWealth = tenant.liquidation(price) + tenantDeposit * inflation ** year;
+    const ownerWealth = owner.liquidation(price) + saleNet - debt - capitalGainTax;
+    const deflator = inflation ** year;
+    years.push({ year, propertyValue, mortgagePayment, interest, debt, interestDeduction, renovationDeduction, condo, maintenance, insurance, imu,
+      ownerOutflow, ownerInvested: ownerStep.invested, ownerPortfolio: owner.units * price, rent, tenantRegistration, agencyAndMoving, rentDeduction, tenantCondo,
+      tenantOutflow, tenantInvested: tenantStep.invested, tenantPortfolio: tenant.units * price, ownerEtfTax: ownerStep.tax, tenantEtfTax: tenantStep.tax,
+      capitalGainTax, ownerWealth, tenantWealth, advantage: ownerWealth - tenantWealth,
+      ownerWealthReal: ownerWealth / deflator, tenantWealthReal: tenantWealth / deflator, advantageReal: (ownerWealth - tenantWealth) / deflator });
+  }
+  let breakEvenYear: number | null = null;
+  for (let i = years.length - 1; i >= 0 && years[i].advantage >= 0; i--) breakEvenYear = years[i].year;
+
+  const warnings: string[] = [];
+  if (shortfall) warnings.push('br_savings_short');
+  if (italy) {
+    if (p.prima_casa && !p.abitazione_principale) warnings.push('br_first_home_residence');
+    if (!p.abitazione_principale) warnings.push('br_not_main_residence');
+    if (years.some(y => y.capitalGainTax > 0)) warnings.push('br_capital_gain');
+    if (p.ristrutturazione > RULES.renovationCap) warnings.push('br_renovation_cap');
+    if (p.abitazione_principale && (loan > 0 || p.ristrutturazione > 0)) warnings.push('br_deductions_capacity');
+  } else if (p.detrazione_ristrutturazione_perc > 0 && p.ristrutturazione > 0) {
+    warnings.push('br_de_renovation');
+    if (p.ristrutturazione > RULES.germanRenovationCap) warnings.push('br_de_renovation_cap');
+  }
+  return { modelVersion: BUY_RENT_MODEL_VERSION, country: p.country, warnings, loan, monthlyPayment: payment,
+    upfront: { registration, vat, mortgageAndCadastral, stampAndMortgageFee, mortgageSubstituteTax, transferTax, taxes,
+      notary: p.notaio_acquisto, agency, mortgageCosts, accessory, accessoryPercent: accessory / p.prezzo_acquisto * 100 },
+    ownerInitial, tenantDeposit, tenantInitialInvestment, fiscalCost, years, final: years[years.length - 1], breakEvenYear };
+}

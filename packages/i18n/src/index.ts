@@ -2,6 +2,7 @@ import it from './it.json';
 import en from './en.json';
 import { fiscalTranslations } from './fiscal';
 import { wizardTranslations } from './wizard';
+import { buyRentTranslations } from './buyRent';
 export type Language = 'it' | 'en';
 const labels = {
   it: {
@@ -93,8 +94,8 @@ const labels = {
     importNote: 'Import adds copies of scenarios without replacing existing ones.',
   },
 };
-export const translations = { it: { ...it, ...labels.it, ...fiscalTranslations.it, ...wizardTranslations.it },
-  en: { ...en, ...labels.en, ...fiscalTranslations.en, ...wizardTranslations.en } };
+export const translations = { it: { ...it, ...labels.it, ...fiscalTranslations.it, ...wizardTranslations.it, ...buyRentTranslations.it },
+  en: { ...en, ...labels.en, ...fiscalTranslations.en, ...wizardTranslations.en, ...buyRentTranslations.en } };
 export function translator(lang: Language) {
   const dictionary: Record<string, string> = translations[lang];
   return (key: string): string => dictionary[key] ?? key;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_PARAMS } from '@immobil/core';
-import { createScenario, emptyArchive, MAX_BYTES, mergeArchive, parseArchive, ScenarioRepository, serializeArchive, type TextDriver } from '@immobil/storage';
+import { BUY_RENT_MODEL_VERSION, DEFAULT_BUY_RENT, DEFAULT_BUY_RENT_GERMANY, DEFAULT_PARAMS } from '@immobil/core';
+import { createScenario, emptyArchive, MAX_BYTES, mergeArchive, parseArchive, ScenarioRepository, serializeArchive, withDraft, type TextDriver } from '@immobil/storage';
 import { translations } from '@immobil/i18n';
 
 function memory() {
@@ -80,6 +80,39 @@ describe('Archivio locale versionato', () => {
     const merged = mergeArchive(emptyArchive(), source, 'Bozza importata');
     expect(merged.scenarios[0].inputs).toEqual(DEFAULT_PARAMS);
     expect(merged.scenarios[0].name).toBe('Bozza importata');
+  });
+  it('legge gli archivi creati prima della sezione Comprare o affittare', () => {
+    const old = emptyArchive() as unknown as { sectionDrafts: Record<string, unknown> };
+    delete old.sectionDrafts.buy_rent_italy; delete old.sectionDrafts.buy_rent_germany;
+    const read = parseArchive(JSON.stringify(old));
+    expect(read.sectionDrafts.buy_rent_italy).toBeNull();
+    expect(read.sectionDrafts.buy_rent_germany).toBeNull();
+  });
+  it('porta la sezione senza Paese nella sezione italiana', () => {
+    const legacyInputs: Record<string, unknown> = { ...DEFAULT_BUY_RENT, anni: 12 };
+    for (const key of ['country', 'imposta_trasferimento_perc', 'teilfreistellung_perc', 'basiszins_perc', 'sparerpauschbetrag']) delete legacyInputs[key];
+    const draft = { inputs: legacyInputs, updatedAt: new Date().toISOString() };
+    const old = { ...emptyArchive(), draft, preferences: { language: 'it', activeScenarioId: null, section: 'buy_rent' },
+      sectionDrafts: { generic: null, italy: null, germany: null, buy_rent: draft } };
+    const read = parseArchive(JSON.stringify(old));
+    expect(read.preferences.section).toBe('buy_rent_italy');
+    expect(read.sectionDrafts.buy_rent_italy!.inputs).toEqual({ ...DEFAULT_BUY_RENT, anni: 12 });
+    expect(read.draft!.inputs).toMatchObject({ country: 'italy' });
+  });
+  it('salva scenari e bozze comprare/affittare con la versione del loro modello', () => {
+    const archive = withDraft(emptyArchive(), { ...DEFAULT_BUY_RENT, anni: 20 });
+    const scenario = createScenario('Casa mia', DEFAULT_BUY_RENT);
+    archive.scenarios.push(scenario, createScenario('Wohnung', DEFAULT_BUY_RENT_GERMANY));
+    const read = parseArchive(serializeArchive(withDraft(archive, DEFAULT_BUY_RENT_GERMANY)));
+    expect(read.preferences.section).toBe('buy_rent_germany');
+    expect(read.sectionDrafts.buy_rent_italy!.inputs).toEqual({ ...DEFAULT_BUY_RENT, anni: 20 });
+    expect(read.sectionDrafts.buy_rent_germany!.inputs).toEqual(DEFAULT_BUY_RENT_GERMANY);
+    expect(read.scenarios[0]).toMatchObject({ modelVersion: BUY_RENT_MODEL_VERSION, inputs: DEFAULT_BUY_RENT });
+    expect(read.scenarios[1].inputs).toMatchObject({ country: 'germany' });
+    const wrong = { ...archive, sectionDrafts: { ...archive.sectionDrafts, buy_rent_germany: { inputs: DEFAULT_BUY_RENT, updatedAt: new Date().toISOString() } } };
+    expect(() => parseArchive(JSON.stringify(wrong))).toThrow('SECTION_PROFILE_MISMATCH');
+    const invalid = { ...archive, scenarios: [{ ...scenario, inputs: { ...DEFAULT_BUY_RENT, anni: 0 } }] };
+    expect(() => parseArchive(JSON.stringify(invalid))).toThrow('INVALID_BUY_RENT');
   });
   it('conserva le traduzioni con chiavi identiche e aggiorna la privacy per i dati locali', () => {
     expect(Object.keys(translations.it).sort()).toEqual(Object.keys(translations.en).sort());

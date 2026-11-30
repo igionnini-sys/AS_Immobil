@@ -3,6 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { parseArchive } from '@immobil/storage';
+import type { InvestmentParams, ScenarioInputs } from '@immobil/core';
+/** Gli input degli scenari sono un'unione: questi test riguardano solo l'investimento in affitto. */
+const inv = (inputs: ScenarioInputs) => inputs as InvestmentParams;
+
 import { App } from '../apps/web/src/App';
 
 const mocks = vi.hoisted(() => ({ files: new Map<string, string>(), exportFile: vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined) }));
@@ -66,14 +70,14 @@ describe('Procedura guidata', () => {
       const archive = parseArchive(mocks.files.get('archive')!);
       expect(archive.scenarios[0]).toMatchObject({ name: 'Casa guidata' });
       expect(archive.draft!.inputs).toMatchObject({ valore_immobile: 250000, rata_mutuo_mensile: 600, anni_restanti_mutuo: 10, debito_residuo_mutuo: 50000 });
-      expect(archive.draft!.inputs.taxProfile).toMatchObject({ country: 'italy', regime: 'ordinary' });
+      expect(inv(archive.draft!.inputs).taxProfile).toMatchObject({ country: 'italy', regime: 'ordinary' });
     });
   });
   it('la modalità esperto conserva la bozza se non ci sono modifiche e porta con sé i dati inseriti', async () => {
     const user = userEvent.setup(); const view = render(<App />);
     await expert();
     fireEvent.change(screen.getByRole('spinbutton', { name: /Valore Immobile/ }), { target: { value: '310000' } });
-    await waitFor(() => expect(parseArchive(mocks.files.get('archive')!).draft!.inputs.valore_immobile).toBe(310000));
+    await waitFor(() => expect(inv(parseArchive(mocks.files.get('archive')!).draft!.inputs).valore_immobile).toBe(310000));
     view.unmount(); render(<App />); await expert();
     expect((screen.getByRole('spinbutton', { name: /Valore Immobile/ }) as HTMLInputElement).value).toBe('310000');
     await user.click(screen.getByRole('button', { name: 'Nuova procedura guidata' }));
@@ -96,6 +100,102 @@ describe('Procedura guidata', () => {
   });
 });
 
+describe('Comprare o affittare', () => {
+  it('ha un percorso proprio nella procedura guidata e salva lo scenario', async () => {
+    const user = userEvent.setup(); render(<App />);
+    await screen.findByRole('heading', { name: 'Tipo di simulazione' });
+    await user.click(screen.getByRole('radio', { name: /^Comprare o affittare in Italia/ }));
+    next();
+    expect(screen.getByRole('heading', { name: 'Casa e acquisto' })).toBeTruthy();
+    fireEvent.change(screen.getByRole('spinbutton', { name: /Prezzo di acquisto/ }), { target: { value: '' } });
+    next();
+    expect(screen.getByRole('alert').textContent).toMatch(/Correggi i campi evidenziati/);
+    fireEvent.change(screen.getByRole('spinbutton', { name: /Prezzo di acquisto/ }), { target: { value: '300000' } });
+    next();
+    expect(screen.getByRole('heading', { name: 'Mutuo' })).toBeTruthy();
+    fireEvent.change(screen.getByRole('spinbutton', { name: /Quota finanziata/ }), { target: { value: '0' } });
+    // Senza mutuo i campi del finanziamento non servono.
+    expect(screen.queryByRole('spinbutton', { name: /Tasso annuo nominale/ })).toBeNull();
+    next(); next(); next();
+    expect(screen.getByRole('heading', { name: 'Risparmio e investimento' })).toBeTruthy();
+    next();
+    expect(screen.getByRole('heading', { name: 'Riepilogo' })).toBeTruthy();
+    expect(screen.getAllByText('300.000,00 €').length).toBeGreaterThan(0);
+    await user.type(screen.getByRole('textbox', { name: 'Nome dello scenario' }), 'Casa in contanti');
+    await user.click(screen.getByRole('button', { name: 'Calcola e apri l’interfaccia completa' }));
+    expect(screen.getByTestId('br-advantage').textContent).toContain('€');
+    expect(screen.getByRole('button', { name: 'Apri: Casa in contanti' })).toBeTruthy();
+    expect(screen.getByRole('img', { name: /Patrimonio di chi compra e di chi affitta/ })).toBeTruthy();
+    await waitFor(() => {
+      const archive = parseArchive(mocks.files.get('archive')!);
+      expect(archive.preferences.section).toBe('buy_rent_italy');
+      expect(archive.draft!.inputs).toMatchObject({ kind: 'buy_rent', country: 'italy', prezzo_acquisto: 300000, quota_finanziata_perc: 0 });
+      expect(archive.scenarios[0]).toMatchObject({ name: 'Casa in contanti', modelVersion: '1.1.0' });
+    });
+  });
+  it('è un’area separata con bozza, scenari ed export propri', async () => {
+    const user = userEvent.setup(); const view = render(<App />); await expert();
+    await user.click(await screen.findByRole('button', { name: 'Comprare o affittare' }));
+    fireEvent.change(screen.getByRole('spinbutton', { name: /Canone mensile iniziale/ }), { target: { value: '1500' } });
+    await user.click(screen.getByRole('checkbox', { name: /Il proprietario di casa sceglie la cedolare/ }));
+    await user.click(screen.getByRole('button', { name: 'Calcola il confronto' }));
+    expect(screen.getByTestId('br-break-even').textContent).toMatch(/Anno \d+|Mai/);
+    expect(screen.getByText('Costi iniziali dell’acquisto')).toBeTruthy();
+    await user.type(screen.getByRole('textbox', { name: 'Nome dello scenario' }), 'Affitto 1500');
+    await user.click(screen.getByRole('button', { name: 'Salva scenario' }));
+    await user.click(screen.getByRole('button', { name: 'Investimento in affitto' }));
+    expect(screen.queryByRole('button', { name: 'Germania' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Generale' }).getAttribute('aria-current')).toBe('page');
+    expect(screen.queryByRole('button', { name: 'Apri: Affitto 1500' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Calcola investimento' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Comprare o affittare' }));
+    expect((screen.getByRole('spinbutton', { name: /Canone mensile iniziale/ }) as HTMLInputElement).value).toBe('1500');
+    // Attende il salvataggio successivo al ritorno nell'area: sezione e scenario devono essere entrambi nell'archivio.
+    await waitFor(() => {
+      const saved = parseArchive(mocks.files.get('archive')!);
+      expect(saved.preferences.section).toBe('buy_rent_italy');
+      expect(saved.scenarios.map(s => s.name)).toContain('Affitto 1500');
+      expect(saved.sectionDrafts.generic).not.toBeNull();
+    });
+    view.unmount(); render(<App />); await expert();
+    expect((await screen.findByRole('spinbutton', { name: /Canone mensile iniziale/ }) as HTMLInputElement).value).toBe('1500');
+    await user.click(screen.getByRole('button', { name: 'Apri: Affitto 1500' }));
+    expect(screen.getByTestId('br-advantage')).toBeTruthy();
+    expect(screen.queryByText(/modello precedente/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: /Esporta archivio/ }));
+    const exported = parseArchive(mocks.exportFile.mock.calls[0][0]);
+    expect(exported.sectionDrafts.buy_rent_italy!.inputs).toMatchObject({ canone_mensile: 1500, cedolare_locatore: false });
+    expect(exported.sectionDrafts.generic).not.toBeNull();
+  });
+
+  it('in Germania usa Grunderwerbsteuer del Land e regole tedesche, con bozza separata', async () => {
+    const user = userEvent.setup(); render(<App />);
+    await screen.findByRole('heading', { name: 'Tipo di simulazione' });
+    await user.click(screen.getByRole('radio', { name: /^Comprare o affittare in Germania/ }));
+    next();
+    expect(screen.queryByRole('spinbutton', { name: /Rendita catastale/ })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: /prima casa/ })).toBeNull();
+    await user.selectOptions(screen.getByRole('combobox', { name: /Land/ }), 'Bayern');
+    expect((screen.getByRole('spinbutton', { name: /Grunderwerbsteuer/ }) as HTMLInputElement).value).toBe('3.5');
+    next(); next(); next();
+    expect(screen.getByRole('spinbutton', { name: /Canone freddo mensile/ })).toBeTruthy();
+    expect(screen.queryByRole('checkbox', { name: /cedolare/ })).toBeNull();
+    next();
+    expect(screen.getByRole('spinbutton', { name: /Sparerpauschbetrag/ })).toBeTruthy();
+    next();
+    await user.click(screen.getByRole('checkbox', { name: 'Salva anche come scenario con nome' }));
+    await user.click(screen.getByRole('button', { name: 'Calcola e apri l’interfaccia completa' }));
+    expect(screen.getByTestId('br-advantage').textContent).toContain('€');
+    expect(screen.getAllByText('Grunderwerbsteuer').length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: 'Germania' }).getAttribute('aria-current')).toBe('page');
+    await waitFor(() => expect(parseArchive(mocks.files.get('archive')!).sectionDrafts.buy_rent_germany!.inputs).toMatchObject({ country: 'germany', imposta_trasferimento_perc: 3.5 }));
+    await user.click(screen.getByRole('button', { name: 'Italia' }));
+    expect(screen.getByRole('spinbutton', { name: /Rendita catastale/ })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Germania' }));
+    expect((screen.getByRole('spinbutton', { name: /Grunderwerbsteuer/ }) as HTMLInputElement).value).toBe('3.5');
+  });
+});
+
 describe('Flussi UI', () => {
   it('salva i dati dello sfitto e mostra il reddito imponibile separato dalla cedolare', async () => {
     const user = userEvent.setup(); render(<App />); await expert();
@@ -108,7 +208,7 @@ describe('Flussi UI', () => {
     await user.click(screen.getByRole('button', { name: 'Calcola investimento' }));
     expect(screen.getByText('Imponibile sfitto IRPEF')).toBeTruthy();
     expect(screen.getByText('di cui detrazioni perse')).toBeTruthy();
-    await waitFor(() => expect(parseArchive(mocks.files.get('archive')!).draft!.inputs.taxProfile).toMatchObject({
+    await waitFor(() => expect(inv(parseArchive(mocks.files.get('archive')!).draft!.inputs).taxProfile).toMatchObject({
       vacantSameMunicipality: 'yes', imuVacantRatePermille: 9.5, renegotiateRent: true, otherIncomeType: 'pension',
     }));
   });
@@ -119,7 +219,7 @@ describe('Flussi UI', () => {
     fireEvent.change(screen.getByRole('spinbutton', { name: /Rendita catastale non rivalutata/ }), { target: { value: '900' } });
     await user.type(screen.getByRole('textbox', { name: 'Nome dello scenario' }), 'Casa Italia');
     await user.click(screen.getByRole('button', { name: 'Salva scenario' }));
-    await waitFor(() => expect(parseArchive(mocks.files.get('archive')!).scenarios[0].inputs.taxProfile?.country).toBe('italy'));
+    await waitFor(() => expect(inv(parseArchive(mocks.files.get('archive')!).scenarios[0].inputs).taxProfile?.country).toBe('italy'));
     await user.click(screen.getByRole('button', { name: 'Germania' }));
     expect(screen.queryByRole('button', { name: 'Apri: Casa Italia' })).toBeNull();
     fireEvent.change(screen.getByRole('spinbutton', { name: /Altro reddito imponibile/ }), { target: { value: '60000' } });
@@ -135,8 +235,8 @@ describe('Flussi UI', () => {
     expect(screen.queryByText(/Calcolo semplificato basato sul valore/)).toBeNull();
     await user.click(screen.getByRole('button', { name: /Esporta archivio/ }));
     const archive = parseArchive(mocks.exportFile.mock.calls[0][0]);
-    expect(archive.sectionDrafts.italy!.inputs.taxProfile?.country).toBe('italy');
-    expect(archive.sectionDrafts.germany!.inputs.taxProfile?.country).toBe('germany');
+    expect(inv(archive.sectionDrafts.italy!.inputs).taxProfile?.country).toBe('italy');
+    expect(inv(archive.sectionDrafts.germany!.inputs).taxProfile?.country).toBe('germany');
   });
   it('richiede i requisiti del 10% prima di calcolare e permette voci personalizzate', async () => {
     const user = userEvent.setup(); render(<App />); await expert();
@@ -151,7 +251,7 @@ describe('Flussi UI', () => {
     fireEvent.change(screen.getByRole('spinbutton', { name: 'Importo annuo (€)' }), { target: { value: '1200' } });
     await user.click(screen.getByRole('button', { name: 'Calcola investimento' }));
     expect(screen.getByTestId('total-profit')).toBeTruthy();
-    await waitFor(() => expect(parseArchive(mocks.files.get('archive')!).draft!.inputs.taxProfile!.customFlows[0].annualAmount).toBe(1200));
+    await waitFor(() => expect(inv(parseArchive(mocks.files.get('archive')!).draft!.inputs).taxProfile!.customFlows[0].annualAmount).toBe(1200));
   });
   it('calcola, segnala risultati obsoleti, salva uno scenario e lo ritrova alla riapertura', async () => {
     const user = userEvent.setup(); const view = render(<App />); await expert();
@@ -165,7 +265,7 @@ describe('Flussi UI', () => {
     await user.type(screen.getByRole('textbox', { name: 'Nome dello scenario' }), 'Casa Milano');
     await user.click(screen.getByRole('button', { name: 'Salva scenario' }));
     await waitFor(() => expect(parseArchive(mocks.files.get('archive')!).scenarios[0].name).toBe('Casa Milano'));
-    expect(parseArchive(mocks.files.get('archive')!).draft?.inputs.affitto_lordo).toBe(18000);
+    expect(inv(parseArchive(mocks.files.get('archive')!).draft!.inputs).affitto_lordo).toBe(18000);
     view.unmount(); render(<App />); await expert();
     const restored = await screen.findByRole('spinbutton', { name: /Affitto Lordo Mensile/ });
     expect((restored as HTMLInputElement).value).toBe('1500');
@@ -185,12 +285,12 @@ describe('Flussi UI', () => {
     render(<App />); await expert();
     const input = await screen.findByRole('spinbutton', { name: /Valore Immobile/ });
     await waitFor(() => expect(mocks.files.has('archive')).toBe(true));
-    const original = parseArchive(mocks.files.get('archive')!).draft!.inputs.valore_immobile;
+    const original = inv(parseArchive(mocks.files.get('archive')!).draft!.inputs).valore_immobile;
     fireEvent.change(input, { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Calcola investimento' }));
     expect(screen.queryByTestId('total-profit')).toBeNull();
     expect(input.getAttribute('aria-invalid')).toBe('true');
-    expect(parseArchive(mocks.files.get('archive')!).draft!.inputs.valore_immobile).toBe(original);
+    expect(inv(parseArchive(mocks.files.get('archive')!).draft!.inputs).valore_immobile).toBe(original);
   });
   it('un archivio corrotto sospende le scritture e mostra un errore leggibile', async () => {
     mocks.files.set('archive', '{broken');

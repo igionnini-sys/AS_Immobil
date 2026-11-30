@@ -16,6 +16,13 @@ Tre sezioni indipendenti: **Generale**, **Italia**, **Germania**. I profili nazi
 - Germania: Einkommensteuer 2026 e splitting, costi/interessi deducibili, AfA residua, Soli, Kirchensteuer, Grundsteuer da avviso e Grunderwerbsteuer con aliquota del Land inserita.
 - Entrambe: costi e ricavi annui personalizzati, indicizzazione, costi iniziali extra e imposte di vendita manuali; dettaglio di imponibile, deduzioni e imposte annuali.
 
+## Comprare o affittare
+
+Area separata dall'investimento in affitto, con due sezioni, **Italia** e **Germania**, ciascuna con bozza, scenari, export e percorso nella procedura guidata propri. Confronta l'acquisto della casa in cui vivere, con o senza mutuo, con l'affitto di una casa equivalente investendo la differenza in un ETF, e mostra il patrimonio di entrambi anno per anno, l'anno di pareggio e un grafico.
+
+- Italia: imposte d'acquisto 2026 (prima casa, prezzo-valore, IVA), detrazione degli interessi e dei lavori, IMU, cedolare del locatore, detrazione dell'inquilino, ETF con bollo e 26%.
+- Germania: Grunderwerbsteuer del Land, notaio e Grundbuch, quota acquirente dell'agenzia, riduzione §35c per lavori energetici, Nebenkosten pagate anche dall'inquilino, Bestellerprinzip, ETF con Vorabpauschale, Teilfreistellung e Sparerpauschbetrag. Il modello deriva dal foglio `Comprare_vs_Affittare.xlsx`, con alcune correzioni descritte in [docs/FISCALITA.md](docs/FISCALITA.md#comprare-o-affittare).
+
 Le aliquote generiche su canoni/valore immobiliare vengono sostituite dal profilo nazionale, senza doppia tassazione. Le regole 2026 restano costanti nella proiezione. Le imposte di vendita non sono calcolate automaticamente: zero significa nessuna imposta di vendita aggiunta. Le stime non includono tutte le variabili di una dichiarazione fiscale; leggere [fonti, formule e limiti](docs/FISCALITA.md).
 
 ## Avvio

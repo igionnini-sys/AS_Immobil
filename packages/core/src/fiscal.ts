@@ -168,13 +168,20 @@ export function italyEmployeeExemptSum2026(workIncome: number, complessivo: numb
   if (workIncome <= 0 || complessivo > 20000) return 0;
   return workIncome * (workIncome <= 8500 ? 0.071 : workIncome <= 15000 ? 0.053 : 0.048);
 }
-/** IRPEF netta delle detrazioni da lavoro, meno la somma esente. L'altro reddito è tutto del tipo indicato;
+/** Trattamento integrativo per dipendenti (art. 1 c. 1 D.L. 3/2020): 1.200 EUR con reddito complessivo fino a 15.000 EUR,
+ * se l'imposta lorda sul reddito di lavoro supera la detrazione dell'art. 13 c. 1 TUIR diminuita di 75 EUR.
+ * Fra 15.000 e 28.000 EUR spetta solo se altre detrazioni superano l'imposta lorda: con la sola detrazione da lavoro non accade. */
+export function italyIntegrativeTreatment2026(workIncome: number, complessivo: number): number {
+  if (workIncome <= 0 || complessivo > 15000) return 0;
+  return italyIrpef2026(workIncome) > italyWorkDeduction2026('employee', complessivo) - 75 ? 1200 : 0;
+}
+/** IRPEF netta delle detrazioni da lavoro, meno somma esente e trattamento integrativo. L'altro reddito è tutto del tipo indicato;
  * il reddito a imposta sostitutiva non entra nell'IRPEF ma conta per detrazioni e benefici (art. 3 c. 7 D.Lgs. 23/2011). */
 export function italyPersonalTax2026(type: ItalyIncomeType, otherIncome: number, addedTaxable = 0, addedSubstitute = 0): number {
   if (type === 'none' || otherIncome <= 0) return italyIrpef2026(otherIncome + addedTaxable);
   const complessivo = otherIncome + addedTaxable + addedSubstitute;
   const net = Math.max(0, italyIrpef2026(otherIncome + addedTaxable) - italyWorkDeduction2026(type, complessivo));
-  return net - (type === 'employee' ? italyEmployeeExemptSum2026(otherIncome, complessivo) : 0);
+  return net - (type === 'employee' ? italyEmployeeExemptSum2026(otherIncome, complessivo) + italyIntegrativeTreatment2026(otherIncome, complessivo) : 0);
 }
 /** Quota del locatore (50%) dell'imposta di registro annua sulla locazione abitativa:
  * 2% del canone; base al 70% per canone concordato in comuni ad alta tensione abitativa
@@ -216,7 +223,7 @@ export function acquisitionTax(profile: TaxProfile, purchasePrice: number): numb
 export interface FiscalYear {
   year: number; rentReceived: number; taxableRentalIncome: number;
   vacantTaxableIncome: number;
-  /** Parte di incomeTax dovuta alla riduzione di detrazioni e somma esente (solo Italia). */
+  /** Parte di incomeTax dovuta alla riduzione di detrazioni, somma esente e trattamento integrativo (solo Italia). */
   lostDeductions: number;
   /** Germania: perdite da locazione ancora da riportare a fine anno (§10d EStG). */
   lossCarryforward: number;

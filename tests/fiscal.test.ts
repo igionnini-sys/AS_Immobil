@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { acquisitionTax, annualFiscal, calculateInvestment, DEFAULT_PARAMS, defaultTaxProfile, germanyIncomeTax2026, germanyPrivateSaleTax2026, germanySoli2026, italyEmployeeExemptSum2026, mortgageBalance, mortgagePlan, italyIrpef2026, italyWorkDeduction2026, parseTaxProfile } from '@immobil/core';
+import { acquisitionTax, annualFiscal, calculateInvestment, DEFAULT_PARAMS, defaultTaxProfile, germanyIncomeTax2026, germanyPrivateSaleTax2026, germanySoli2026, italyEmployeeExemptSum2026, italyIntegrativeTreatment2026, italyPersonalTax2026, mortgageBalance, mortgagePlan, italyIrpef2026, italyWorkDeduction2026, parseTaxProfile } from '@immobil/core';
 import { createScenario, emptyArchive, mergeArchive, parseArchive, serializeArchive, withDraft } from '@immobil/storage';
+import type { InvestmentParams, ScenarioInputs } from '@immobil/core';
+/** Gli input degli scenari sono un'unione: questi test riguardano solo l'investimento in affitto. */
+const inv = (inputs: ScenarioInputs) => inputs as InvestmentParams;
+
 
 const annual = { year: 1, rentReceived: 12000, operatingCashCosts: 2000, mortgageCash: 0, inflation: 1, occupiedFraction: 1 };
 describe('Italia: regole 2026 per persona fisica residente', () => {
@@ -95,9 +99,13 @@ describe('Italia: regole 2026 per persona fisica residente', () => {
     expect(r.fiscal!.exitTax).toBe(0);
     expect(r.cash_flows_nominal[3]).toBeCloseTo(r.affitti_netti_annuali[2] + r.valore_finale_nominale, 6);
     expect(calculateInvestment({ ...params, taxProfile: { ...p, exitTaxAmount: 16000 } }).warnings).not.toContain('italy_capital_gain');
+    // «Acquistati da non più di cinque anni»: a 5 anni esatti la plusvalenza è ancora tassabile, a 6 no.
     const fiveYears = calculateInvestment({ ...params, anni_investimento: 5, taxProfile: p });
-    expect(fiveYears.fiscal!.capitalGainTaxEstimate).toBeNull();
-    expect(fiveYears.warnings).not.toContain('italy_capital_gain');
+    expect(fiveYears.fiscal!.capitalGainTaxEstimate).toBeCloseTo((200000 * 1.02 ** 5 - 155000) * 0.26, 6);
+    expect(fiveYears.warnings).toContain('italy_capital_gain');
+    const sixYears = calculateInvestment({ ...params, anni_investimento: 6, taxProfile: p });
+    expect(sixYears.fiscal!.capitalGainTaxEstimate).toBeNull();
+    expect(sixYears.warnings).not.toContain('italy_capital_gain');
     const germany = calculateInvestment({ ...params, taxProfile: defaultTaxProfile('germany') });
     expect(germany.fiscal!.capitalGainTaxEstimate!).toBeGreaterThan(0);
     expect(germany.warnings).toContain('germany_private_sale');
@@ -210,6 +218,23 @@ describe('Italia: regole 2026 per persona fisica residente', () => {
     const after = italyIrpef2026(18000) - (1910 * 20000 / 22000 + 65 + 1000);
     expect(mid.lostDeductions).toBeCloseTo(after - before, 8);
     expect(annualFiscal({ ...p, otherIncomeType: 'pension', otherTaxableIncome: 0 }, annual).lostDeductions).toBe(0);
+  });
+  it('riconosce il trattamento integrativo fino a 15.000 € e lo toglie quando il canone supera la soglia', () => {
+    // Capienza: imposta lorda sul lavoro maggiore della detrazione meno 75 €; sotto circa 8.174 € non spetta.
+    expect(italyIntegrativeTreatment2026(8000, 8000)).toBe(0);
+    expect(italyIntegrativeTreatment2026(8500, 8500)).toBe(1200);
+    expect(italyIntegrativeTreatment2026(14000, 15000)).toBe(1200);
+    expect(italyIntegrativeTreatment2026(14000, 15001)).toBe(0);
+    expect(italyPersonalTax2026('employee', 14000)).toBeCloseTo(italyIrpef2026(14000) - 1955 - 14000 * 0.053 - 1200, 8);
+    expect(italyPersonalTax2026('pension', 14000)).toBeCloseTo(italyIrpef2026(14000) - (700 + 1255 * 14000 / 19500), 8);
+    // Dipendente con 14.000 €: 6.000 € in cedolare portano il complessivo a 20.000 € e fanno perdere i 1.200 €.
+    const p = { ...defaultTaxProfile('italy'), otherTaxableIncome: 14000, cadastralRent: 300 };
+    const row = annualFiscal(p, { ...annual, rentReceived: 6000 });
+    const before = italyIrpef2026(14000) - 1955 - 14000 * 0.053 - 1200;
+    const after = italyIrpef2026(14000) - (1910 + 1190 * 8000 / 13000) - 14000 * 0.053;
+    expect(row.lostDeductions).toBeCloseTo(after - before, 8);
+    expect(row.lostDeductions).toBeGreaterThan(0);
+    expect(row.incomeTax).toBeCloseTo(1260 + after - before, 8);
   });
   it('profili salvati senza tipo di reddito restano senza detrazioni e lo segnalano', () => {
     const legacy: Record<string, unknown> = { ...defaultTaxProfile('italy'), manualPurchaseTax: 5000 };
@@ -446,8 +471,8 @@ describe('Voci personalizzate, flussi e formato dati', () => {
     a = withDraft(a, { ...DEFAULT_PARAMS, taxProfile: defaultTaxProfile('italy') });
     a = withDraft(a, { ...DEFAULT_PARAMS, taxProfile: defaultTaxProfile('germany') });
     const read = parseArchive(serializeArchive(a));
-    expect(read.sectionDrafts.italy!.inputs.taxProfile?.country).toBe('italy');
-    expect(read.sectionDrafts.germany!.inputs.taxProfile?.country).toBe('germany');
+    expect(inv(read.sectionDrafts.italy!.inputs).taxProfile?.country).toBe('italy');
+    expect(inv(read.sectionDrafts.germany!.inputs).taxProfile?.country).toBe('germany');
     expect(mergeArchive(emptyArchive(), read).scenarios).toHaveLength(3);
   });
   it('rifiuta profili alterati, versioni non supportate, numeri non finiti e sezioni non corrispondenti', () => {

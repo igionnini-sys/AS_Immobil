@@ -51,3 +51,24 @@ main{max-width:1480px;padding:0 5%;margin:auto}.hero{display:flex;align-items:ce
 .mode-bar{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;margin:0 0 16px}
 .mode-bar .secondary{width:auto}
 @media(max-width:740px){.wizard-main{padding-top:20px}.wizard-progress{padding:0 16px 14px}.wizard-body,.wizard-nav{padding:18px 16px}.wizard-body .fields{grid-template-columns:minmax(0,1fr)}.wizard-nav .secondary{min-width:0}}
+
+/* Comprare o affittare */
+.br-check{grid-column:1/-1}
+.br-metrics .stat strong{font-size:20px}
+.br-chart{display:grid;gap:12px}
+.br-legend{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:11px;color:#57634f}
+.br-legend span,.br-tooltip span{display:flex;align-items:center;gap:7px}
+.br-legend i,.br-tooltip i{width:12px;height:3px;border-radius:2px;display:inline-block}
+.br-plot{position:relative}
+.br-plot svg{width:100%;height:auto;display:block;touch-action:pan-y}
+.br-grid{stroke:#eef1ea;stroke-width:1}
+.br-zero{stroke:#c9d2bf;stroke-width:1}
+.br-axis{font-size:10px;fill:#87907e;font-variant-numeric:tabular-nums}
+.br-end{font-size:11px;font-weight:600;fill:#23392f}
+.br-line{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.br-cross{stroke:#a3ad97;stroke-width:1;stroke-dasharray:3 3}
+.br-dot{stroke:#fff;stroke-width:2}
+.br-tooltip{position:absolute;top:0;transform:translateX(-50%);background:#fff;border:1px solid #dce3d4;border-radius:8px;padding:9px 11px;font-size:11px;display:grid;gap:4px;min-width:180px;box-shadow:0 4px 14px #23392f1a;pointer-events:none}
+.br-tooltip b{margin-left:auto;padding-left:12px;font-variant-numeric:tabular-nums}
+@media(max-width:740px){.br-tooltip{position:static;transform:none;margin-top:10px;min-width:0;box-shadow:none}.br-metrics .stat strong{font-size:17px}.country-tabs{flex-wrap:wrap}.country-tabs button{padding:9px 12px}}
+.area-tabs{display:flex;gap:0;margin:0 0 14px;border-bottom:1px solid #dbe2d1;max-width:100%;flex-wrap:wrap}.area-tabs button{background:transparent;padding:12px 18px 11px;font-size:15px;color:#69805a;border-bottom:3px solid transparent;margin-bottom:-1px}.area-tabs button[aria-current="page"]{color:#183f2f;border-bottom-color:#204f38}.area-tabs strong{font-weight:600}.wizard-body .wizard-choices legend{margin-top:4px}

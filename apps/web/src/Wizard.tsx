@@ -1,10 +1,17 @@
 import { useState } from 'react';
-import { fiscalIssues, sectionOf, validateParams, type InvestmentParams, type NumericField, type Section } from '@immobil/core';
+import { BUY_RENT_SECTIONS, defaultBuyRent, fiscalIssues, INVESTMENT_SECTIONS, isBuyRentSection, scenarioSection, sectionOf, validateBuyRent, validateParams, type AppSection, type BuyRentParams, type BuyRentSection, type InvestmentParams, type NumericField, type ScenarioInputs } from '@immobil/core';
 import { currency, percentage, plainText, translator, type Language } from '@immobil/i18n';
+import { BUY_RENT_GROUPS, BuyRentFields, buyRentSummaryRows, visibleBuyRentFields } from './BuyRent';
 import { FiscalControls } from './FiscalControls';
 import { fieldLabels, freshParams, ParameterField } from './parameters';
 
-type StepId = 'section' | 'property' | 'rent' | 'costs' | 'mortgage' | 'horizon' | 'tax' | 'summary';
+type BuyRentStep = typeof BUY_RENT_GROUPS[number]['id'];
+type StepId = 'section' | 'property' | 'rent' | 'costs' | 'mortgage' | 'horizon' | 'tax' | 'summary' | BuyRentStep;
+const BUY_RENT_STEPS = BUY_RENT_GROUPS.map(g => g.id);
+const groupOf = (id: StepId) => BUY_RENT_GROUPS.find(g => g.id === id);
+const SECTION_HELP: Record<AppSection, string> = { generic: 'wizard_section_generic', italy: 'fiscalScopeItaly', germany: 'fiscalScopeGermany',
+  buy_rent_italy: 'wizard_section_buy_rent_italy', buy_rent_germany: 'wizard_section_buy_rent_germany' };
+const buyRentFor = (section: BuyRentSection) => defaultBuyRent(section === 'buy_rent_germany' ? 'germany' : 'italy');
 
 const STEP_FIELDS: Partial<Record<StepId, NumericField[]>> = {
   property: ['valore_immobile', 'costo_acquisto', 'costo_ristrutturazione', 'commissione_iniziale'],
@@ -29,18 +36,20 @@ const ADJUSTMENT_LABELS = { property_value: 'property_value_adj', inflation: 'in
 
 export interface WizardProps {
   language: Language;
-  initialSection: Section;
+  initialSection: AppSection;
   /** Falso quando l'archivio ha raggiunto il numero massimo di scenari. */
   canSaveScenario: boolean;
   /** Dati completi e validi; scenarioName è null se l'utente non vuole salvare uno scenario. */
-  onFinish: (inputs: InvestmentParams, scenarioName: string | null) => void;
+  onFinish: (inputs: ScenarioInputs, scenarioName: string | null) => void;
   /** inputs è null se l'utente non ha modificato alcun dato: si conserva la bozza esistente. */
-  onExpert: (section: Section, inputs: InvestmentParams | null) => void;
+  onExpert: (section: AppSection, inputs: ScenarioInputs | null) => void;
 }
 
 export function Wizard({ language, initialSection, canSaveScenario, onFinish, onExpert }: WizardProps) {
   const t = translator(language);
-  const [params, setParams] = useState<InvestmentParams>(() => freshParams(initialSection));
+  const [params, setParams] = useState<InvestmentParams>(() => freshParams(isBuyRentSection(initialSection) ? 'generic' : initialSection));
+  /** Non nullo quando è scelta una sezione Comprare o affittare, che ha passi propri. */
+  const [buyRent, setBuyRent] = useState<BuyRentParams | null>(() => isBuyRentSection(initialSection) ? buyRentFor(initialSection) : null);
   const [stepIndex, setStepIndex] = useState(0);
   /** Passo più avanzato già raggiunto: dopo una modifica dal riepilogo si può tornare avanti direttamente. */
   const [furthest, setFurthest] = useState(0);
@@ -48,23 +57,34 @@ export function Wizard({ language, initialSection, canSaveScenario, onFinish, on
   const [blocked, setBlocked] = useState<string | null>(null);
   const [saveScenario, setSaveScenario] = useState(canSaveScenario);
   const [scenarioName, setScenarioName] = useState('');
-  const section = sectionOf(params);
-  const steps: StepId[] = ['section', 'property', 'rent', 'costs', 'mortgage', 'horizon', ...(section === 'generic' ? [] : ['tax' as const]), 'summary'];
+  const section: AppSection = buyRent ? scenarioSection(buyRent) : sectionOf(params);
+  const steps: StepId[] = buyRent ? ['section', ...BUY_RENT_STEPS, 'summary']
+    : ['section', 'property', 'rent', 'costs', 'mortgage', 'horizon', ...(section === 'generic' ? [] : ['tax' as const]), 'summary'];
   const step = steps[stepIndex];
   const issues = validateParams(params);
+  const buyRentIssues = buyRent ? validateBuyRent(buyRent) : [];
   const visibleFields = (id: StepId) => (STEP_FIELDS[id] ?? []).filter(f => !params.taxProfile || !GENERIC_ONLY.includes(f))
     .filter(() => id !== 'mortgage' || hasMortgage);
-  const dirty = JSON.stringify(params) !== JSON.stringify(freshParams(section));
+  const dirty = buyRent ? JSON.stringify(buyRent) !== JSON.stringify(defaultBuyRent(buyRent.country)) : JSON.stringify(params) !== JSON.stringify(freshParams(sectionOf(params)));
   const money = (value: number) => currency(value, language);
 
   const update = (field: NumericField, value: number) => { setParams(p => ({ ...p, [field]: value })); setBlocked(null); };
-  const chooseSection = (next: Section) => { if (next !== section) { setParams(freshParams(next)); setHasMortgage(false); setFurthest(0); } setBlocked(null); };
+  const chooseSection = (next: AppSection) => {
+    if (next !== section) {
+      if (isBuyRentSection(next)) setBuyRent(buyRentFor(next));
+      else { setBuyRent(null); setParams(freshParams(next)); }
+      setHasMortgage(false); setFurthest(0);
+    }
+    setBlocked(null);
+  };
   const chooseMortgage = (yes: boolean) => {
     setHasMortgage(yes); setBlocked(null);
     if (!yes) setParams(p => ({ ...p, rata_mutuo_mensile: 0, anni_restanti_mutuo: 0, debito_residuo_mutuo: 0 }));
   };
   /** Motivo che impedisce di lasciare il passo, oppure null. */
   const stepProblem = (id: StepId): string | null => {
+    const group = groupOf(id);
+    if (buyRent) return group && buyRentIssues.some(i => visibleBuyRentFields(group.fields, buyRent).some(f => f === i.field)) ? 'wizard_fix_errors' : null;
     if (issues.some(i => visibleFields(id).includes(i.field as NumericField))) return 'wizard_fix_errors';
     if (id === 'mortgage' && hasMortgage && (!(params.rata_mutuo_mensile > 0) || !(params.anni_restanti_mutuo >= 1) || !(params.debito_residuo_mutuo > 0))) return 'wizard_mortgage_required';
     if (id === 'tax' && params.taxProfile && fiscalIssues(params.taxProfile).length) return 'wizard_fix_errors';
@@ -80,8 +100,8 @@ export function Wizard({ language, initialSection, canSaveScenario, onFinish, on
   const next = () => jump(stepIndex + 1);
   const finish = () => {
     const firstInvalid = steps.findIndex(id => stepProblem(id));
-    if (firstInvalid >= 0 || issues.length) { goTo(Math.max(0, firstInvalid)); setBlocked('wizard_fix_errors'); return; }
-    onFinish({ ...params }, saveScenario && canSaveScenario ? scenarioName.trim() || t('defaultName') : null);
+    if (firstInvalid >= 0 || (buyRent ? buyRentIssues.length : issues.length)) { goTo(Math.max(0, firstInvalid)); setBlocked('wizard_fix_errors'); return; }
+    onFinish(buyRent ? { ...buyRent } : { ...params }, saveScenario && canSaveScenario ? scenarioName.trim() || t('defaultName') : null);
   };
 
   const fields = (id: StepId) => <div className="fields wizard-fields">{visibleFields(id).map(f =>
@@ -94,6 +114,8 @@ export function Wizard({ language, initialSection, canSaveScenario, onFinish, on
   };
   const summaryRows = (id: StepId): [string, string][] => {
     if (id === 'section') return [[t('sections'), t(section)]];
+    const group = groupOf(id);
+    if (group && buyRent) return buyRentSummaryRows(group.fields, buyRent, language);
     if (id === 'mortgage' && !hasMortgage) return [[t('wizard_step_mortgage'), t('wizard_mortgage_no')]];
     if (id === 'tax' && params.taxProfile) {
       const p = params.taxProfile;
@@ -110,19 +132,22 @@ export function Wizard({ language, initialSection, canSaveScenario, onFinish, on
     <div className="card-heading wizard-heading">
       <div><p className="eyebrow">{t('wizard_eyebrow')} · {t('wizard_step_of').replace('{n}', String(stepIndex + 1)).replace('{total}', String(steps.length))}</p>
         <h2 id="wizard-title">{t(`wizard_step_${step}`)}</h2></div>
-      <button className="button secondary" type="button" onClick={() => onExpert(section, dirty ? { ...params } : null)}>{t('wizard_expert')}</button>
+      <button className="button secondary" type="button" onClick={() => onExpert(section, dirty ? { ...(buyRent ?? params) } : null)}>{t('wizard_expert')}</button>
     </div>
     <ol className="wizard-progress" aria-label={t('wizard_progress')}>{steps.map((id, index) => <li key={id} className={index <= furthest && index !== stepIndex ? 'done' : ''} aria-current={index === stepIndex ? 'step' : undefined}>
       {index <= furthest && index !== stepIndex ? <button type="button" onClick={() => jump(index)}>{t(`wizard_step_${id}`)}</button> : <span>{t(`wizard_step_${id}`)}</span>}
     </li>)}</ol>
     <div className="wizard-body">
       <p className="wizard-intro">{t(`wizard_intro_${step}`)}</p>
-      {step === 'section' && <fieldset className="wizard-choices"><legend className="visually-hidden">{t('sections')}</legend>
-        {(['generic', 'italy', 'germany'] as const).map(key => <label key={key} className={`wizard-choice ${key === section ? 'selected' : ''}`}>
-          <input type="radio" name="wizard-section" checked={key === section} onChange={() => chooseSection(key)} />
-          <span><strong>{t(key)}</strong><small>{t(key === 'generic' ? 'wizard_section_generic' : key === 'italy' ? 'fiscalScopeItaly' : 'fiscalScopeGermany')}</small></span>
-        </label>)}
-      </fieldset>}
+      {step === 'section' && ([['area_investment', INVESTMENT_SECTIONS], ['buy_rent', BUY_RENT_SECTIONS]] as const).map(([area, keys]) =>
+        <fieldset className="wizard-choices" key={area}><legend>{t(area)}</legend>
+          {keys.map(key => <label key={key} className={`wizard-choice ${key === section ? 'selected' : ''}`}>
+            <input type="radio" name="wizard-section" checked={key === section} onChange={() => chooseSection(key)} />
+            <span><strong>{t(key)}</strong><small>{t(SECTION_HELP[key])}</small></span>
+          </label>)}
+        </fieldset>)}
+      {buyRent && groupOf(step) && <div className="wizard-fields"><BuyRentFields fields={groupOf(step)!.fields} params={buyRent} issues={buyRentIssues} language={language}
+        onChange={next => { setBuyRent(next); setBlocked(null); }} /></div>}
       {(step === 'property' || step === 'costs' || step === 'horizon') && fields(step)}
       {step === 'rent' && <>{fields('rent')}
         <label className="field wizard-wide"><span>{t('rent_adjustment_mode')}</span><select name="tipo_adeguamento" value={params.tipo_adeguamento} onChange={e => setParams(p => ({ ...p, tipo_adeguamento: e.target.value as InvestmentParams['tipo_adeguamento'] }))}>

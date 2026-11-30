@@ -1,16 +1,17 @@
-import { MODEL_VERSION, parseParams, sectionOf, type InvestmentParams, type Section } from '@immobil/core';
+import { APP_SECTIONS, isBuyRentSection, modelVersionOf, parseScenarioInputs, scenarioSection, type AppSection, type ScenarioInputs } from '@immobil/core';
 
 export type Language = 'it' | 'en';
 export interface Scenario {
   id: string; name: string; createdAt: string; updatedAt: string;
-  modelVersion: string; inputs: InvestmentParams;
+  modelVersion: string; inputs: ScenarioInputs;
 }
 export interface Archive {
   schemaVersion: 2;
   /** startWizard assente equivale a true: la procedura guidata compare all'avvio. */
-  preferences: { language: Language; activeScenarioId: string | null; section?: Section; startWizard?: boolean };
-  draft: { inputs: InvestmentParams; updatedAt: string } | null;
-  sectionDrafts: Record<Section, Archive['draft']>;
+  preferences: { language: Language; activeScenarioId: string | null; section?: AppSection; startWizard?: boolean };
+  draft: { inputs: ScenarioInputs; updatedAt: string } | null;
+  /** Le sezioni Comprare o affittare possono mancare negli archivi creati prima della loro introduzione. */
+  sectionDrafts: Record<AppSection, Archive['draft']>;
   scenarios: Scenario[];
 }
 export interface TextDriver {
@@ -20,9 +21,11 @@ export interface TextDriver {
 export const MAX_BYTES = 5 * 1024 * 1024;
 export const MAX_SCENARIOS = 1000;
 export const emptyArchive = (): Archive => ({ schemaVersion: 2, preferences: { language: 'it', activeScenarioId: null, section: 'generic' }, draft: null,
-  sectionDrafts: { generic: null, italy: null, germany: null }, scenarios: [] });
-export function withDraft(archive: Archive, inputs: InvestmentParams): Archive {
-  const section = sectionOf(inputs), draft = { inputs, updatedAt: new Date().toISOString() };
+  sectionDrafts: { generic: null, italy: null, germany: null, buy_rent_italy: null, buy_rent_germany: null }, scenarios: [] });
+/** Nome della sezione prima della scelta del Paese: le bozze di allora sono italiane. */
+const LEGACY_SECTION: Record<string, AppSection> = { buy_rent: 'buy_rent_italy' };
+export function withDraft(archive: Archive, inputs: ScenarioInputs): Archive {
+  const section = scenarioSection(inputs), draft = { inputs, updatedAt: new Date().toISOString() };
   return { ...archive, draft, sectionDrafts: { ...archive.sectionDrafts, [section]: draft },
     preferences: { ...archive.preferences, section } };
 }
@@ -59,32 +62,34 @@ export function parseArchive(text: string): Archive {
     if (ids.has(id)) throw new Error('DUPLICATE_ID');
     ids.add(id);
     return { id, name: boundedString(s.name, 120), createdAt: date(s.createdAt), updatedAt: date(s.updatedAt),
-      modelVersion: boundedString(s.modelVersion, 40), inputs: parseParams(s.inputs) };
+      modelVersion: boundedString(s.modelVersion, 40), inputs: parseScenarioInputs(s.inputs) };
   });
   let draft: Archive['draft'] = null;
   if (data.draft !== null) {
     const d = record(data.draft);
-    draft = { inputs: parseParams(d.inputs), updatedAt: date(d.updatedAt) };
+    draft = { inputs: parseScenarioInputs(d.inputs), updatedAt: date(d.updatedAt) };
   }
-  const section = data.schemaVersion === 1 ? 'generic' : (prefs.section ?? (draft ? sectionOf(draft.inputs) : 'generic'));
-  if (!['generic', 'italy', 'germany'].includes(section as string)) throw new Error('INVALID_SECTION');
+  const savedSection = typeof prefs.section === 'string' ? LEGACY_SECTION[prefs.section] ?? prefs.section : prefs.section;
+  const section = data.schemaVersion === 1 ? 'generic' : (savedSection ?? (draft ? scenarioSection(draft.inputs) : 'generic'));
+  if (!APP_SECTIONS.includes(section as AppSection)) throw new Error('INVALID_SECTION');
   const sectionDrafts = emptyArchive().sectionDrafts;
   if (data.schemaVersion === 1) {
-    if (draft?.inputs.taxProfile || scenarios.some(s => s.inputs.taxProfile)) throw new Error('LEGACY_PROFILE');
+    if ((draft && scenarioSection(draft.inputs) !== 'generic') || scenarios.some(s => scenarioSection(s.inputs) !== 'generic')) throw new Error('LEGACY_PROFILE');
     sectionDrafts.generic = draft;
   } else {
-    const drafts = record(data.sectionDrafts);
-    for (const key of ['generic', 'italy', 'germany'] as const) {
-      if (drafts[key] === null) continue;
-      const d = record(drafts[key]), inputs = parseParams(d.inputs);
-      if (sectionOf(inputs) !== key) throw new Error('SECTION_PROFILE_MISMATCH');
+    const drafts = { ...record(data.sectionDrafts) };
+    for (const [legacy, current] of Object.entries(LEGACY_SECTION)) if (drafts[current] === undefined && drafts[legacy] !== undefined) drafts[current] = drafts[legacy];
+    for (const key of APP_SECTIONS) {
+      if (drafts[key] === null || (isBuyRentSection(key) && drafts[key] === undefined)) continue;
+      const d = record(drafts[key]), inputs = parseScenarioInputs(d.inputs);
+      if (scenarioSection(inputs) !== key) throw new Error('SECTION_PROFILE_MISMATCH');
       sectionDrafts[key] = { inputs, updatedAt: date(d.updatedAt) };
     }
-    if (draft && sectionOf(draft.inputs) !== section) throw new Error('SECTION_PROFILE_MISMATCH');
+    if (draft && scenarioSection(draft.inputs) !== section) throw new Error('SECTION_PROFILE_MISMATCH');
   }
   const active = prefs.activeScenarioId === null ? null : identifier(prefs.activeScenarioId);
   if (active !== null && !ids.has(active)) throw new Error('INVALID_ACTIVE_SCENARIO');
-  const preferences: Archive['preferences'] = { language: prefs.language, activeScenarioId: active, section: section as Section };
+  const preferences: Archive['preferences'] = { language: prefs.language, activeScenarioId: active, section: section as AppSection };
   if (typeof prefs.startWizard === 'boolean') preferences.startWizard = prefs.startWizard;
   return { schemaVersion: 2, preferences, draft, sectionDrafts, scenarios };
 }
@@ -93,10 +98,10 @@ export function serializeArchive(archive: Archive): string {
   // JSON.stringify trasforma NaN in null: parseParams rifiuta anche quel caso.
   return JSON.stringify(parseArchive(text), null, 2);
 }
-export function createScenario(name: string, inputs: InvestmentParams): Scenario {
+export function createScenario(name: string, inputs: ScenarioInputs): Scenario {
   const now = new Date().toISOString();
-  return { id: crypto.randomUUID(), name: boundedString(name.trim(), 120), inputs: parseParams(inputs),
-    createdAt: now, updatedAt: now, modelVersion: MODEL_VERSION };
+  return { id: crypto.randomUUID(), name: boundedString(name.trim(), 120), inputs: parseScenarioInputs(inputs),
+    createdAt: now, updatedAt: now, modelVersion: modelVersionOf(inputs) };
 }
 
 // Importazione additiva: nuovi ID anche in caso di conflitti, nessuna sovrascrittura.
