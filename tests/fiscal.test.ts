@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { acquisitionTax, annualFiscal, calculateInvestment, DEFAULT_PARAMS, defaultTaxProfile, germanyIncomeTax2026, germanyPrivateSaleTax2026, germanySoli2026, italyEmployeeExemptSum2026, italyIntegrativeTreatment2026, italyPersonalTax2026, mortgageBalance, mortgagePlan, italyIrpef2026, italyWorkDeduction2026, parseTaxProfile } from '@immobil/core';
+import { acquisitionTax, annualFiscal, calculateInvestment, italyCapitalGain2026, DEFAULT_PARAMS, defaultTaxProfile, germanyIncomeTax2026, germanyPrivateSaleTax2026, germanySoli2026, italyEmployeeExemptSum2026, italyIntegrativeTreatment2026, italyPersonalTax2026, mortgageBalance, mortgagePlan, italyIrpef2026, italyWorkDeduction2026, parseTaxProfile } from '@immobil/core';
 import { createScenario, emptyArchive, mergeArchive, parseArchive, serializeArchive, withDraft } from '@immobil/storage';
 import type { InvestmentParams, ScenarioInputs } from '@immobil/core';
 /** Gli input degli scenari sono un'unione: questi test riguardano solo l'investimento in affitto. */
@@ -62,6 +62,15 @@ describe('Italia: regole 2026 per persona fisica residente', () => {
     expect(r.affitti_lordi_annuali[8]).toBeCloseTo(12000 * 1.02 ** 8);
     expect(r.warnings).toContain('italy_rent_renegotiation');
   });
+  it('in cedolare un nuovo accordo recupera anche l’inflazione, alla scadenza scelta', () => {
+    const params = { ...DEFAULT_PARAMS, adeguamento_affitto_anni: 8, tipo_adeguamento: 'inflation' as const, inflazione_perc: 3 };
+    const r = calculateInvestment({ ...params, taxProfile: { ...defaultTaxProfile('italy'), renegotiateRent: true } });
+    expect(r.affitti_lordi_annuali.slice(0, 8)).toEqual(Array(8).fill(12000));
+    expect(r.affitti_lordi_annuali[8]).toBeCloseTo(12000 * 1.03 ** 8, 8);
+    expect(r.warnings).not.toContain('cedolare_fixed_rent');
+    const early = calculateInvestment({ ...params, adeguamento_affitto_anni: 4, taxProfile: { ...defaultTaxProfile('italy'), renegotiateRent: true } });
+    expect(early.warnings).toContain('italy_renegotiation_mid_contract');
+  });
   it('su 20 anni la cedolare 21% resta più conveniente dell’IRPEF al 33% con gli stessi canoni', () => {
     const params = { ...DEFAULT_PARAMS, anni_investimento: 20, periodo_sfitto_perc: 0, adeguamento_affitto_anni: 8 };
     const cedolare = calculateInvestment({ ...params, taxProfile: defaultTaxProfile('italy') });
@@ -91,7 +100,7 @@ describe('Italia: regole 2026 per persona fisica residente', () => {
     expect(() => parseTaxProfile({ ...legacy, leaseDutiesMode: 'other' })).toThrow();
   });
   it('stima la plusvalenza al 26% se la vendita avviene entro 5 anni, senza includerla nei risultati', () => {
-    const p = { ...defaultTaxProfile('italy'), manualPurchaseTax: 5000 };
+    const p = { ...defaultTaxProfile('italy'), manualPurchaseTax: 5000, exitTaxMode: 'manual' as const };
     const params = { ...DEFAULT_PARAMS, anni_investimento: 3, costo_acquisto: 150000 };
     const r = calculateInvestment({ ...params, taxProfile: p });
     expect(r.fiscal!.capitalGainTaxEstimate).toBeCloseTo((200000 * 1.02 ** 3 - 155000) * 0.26, 6);
@@ -110,6 +119,69 @@ describe('Italia: regole 2026 per persona fisica residente', () => {
     expect(germany.fiscal!.capitalGainTaxEstimate!).toBeGreaterThan(0);
     expect(germany.warnings).toContain('germany_private_sale');
     expect(germany.warnings).not.toContain('italy_capital_gain');
+  });
+  it('con il calcolo automatico include l’imposta sulla plusvalenza una sola volta nei flussi', () => {
+    const p = { ...defaultTaxProfile('italy'), manualPurchaseTax: 5000, exitTaxAmount: 99999 };
+    const params = { ...DEFAULT_PARAMS, anni_investimento: 3, costo_acquisto: 150000 };
+    const auto = calculateInvestment({ ...params, taxProfile: p });
+    const none = calculateInvestment({ ...params, taxProfile: { ...p, exitTaxMode: 'manual', exitTaxAmount: 0 } });
+    const tax = (200000 * 1.02 ** 3 - 155000) * 0.26;
+    expect(auto.fiscal!.exitTax).toBeCloseTo(tax, 6);
+    expect(none.rendimento_totale_nominale - auto.rendimento_totale_nominale).toBeCloseTo(tax, 6);
+    expect(none.cash_flows_nominal[3] - auto.cash_flows_nominal[3]).toBeCloseTo(tax, 6);
+    expect(auto.fiscal!.totalTaxes - none.fiscal!.totalTaxes).toBeCloseTo(tax, 6);
+    expect(auto.warnings).toContain('italy_sale_tax_auto');
+    expect(auto.warnings).not.toContain('italy_capital_gain');
+    // Fuori dal periodo tassabile o con un'esenzione non si applica nulla, nemmeno l'importo manuale rimasto.
+    expect(calculateInvestment({ ...params, anni_investimento: 6, taxProfile: p }).fiscal).toMatchObject({ exitTax: 0, capitalGain: null });
+    expect(calculateInvestment({ ...params, taxProfile: { ...p, capitalGainExempt: true } }).fiscal!.exitTax).toBe(0);
+  });
+  it('confronta sostitutiva e IRPEF marginale con addizionali', () => {
+    const gain = (p: object) => italyCapitalGain2026({ ...defaultTaxProfile('italy'), otherIncomeType: 'none', otherTaxableIncome: 10000, ...p },
+      { years: 3, netSalePrice: 110000, inflation: 1.02, purchasePrice: 95000, purchaseCosts: 4000, renovation: 1000, lastYear: { taxableRentalIncome: 0, vacantTaxableIncome: 0 } })!;
+    // 10.000 EUR di plusvalenza nel primo scaglione: 23% più 2% di addizionali, meno del 26%.
+    expect(gain({})).toMatchObject({ gain: 10000, taxBasis: 100000, applied: 'ordinary' });
+    expect(gain({}).ordinaryTax).toBeCloseTo(2500, 8);
+    expect(gain({}).substituteTax).toBeCloseTo(2600, 8);
+    expect(gain({ capitalGainMethod: 'substitute' }).tax).toBeCloseTo(2600, 8);
+    // Dipendente a 20.000 EUR: a 30.000 perde parte delle detrazioni e la somma esente del 4,8%.
+    const before = 4600 - (1910 + 1190 * 8000 / 13000) - 960, after = 7100 - (1910 * 20000 / 22000 + 65 + 1000);
+    const employee = gain({ otherIncomeType: 'employee', otherTaxableIncome: 20000 });
+    expect(employee.ordinaryTax).toBeCloseTo(after - before + 200, 8);
+    expect(employee).toMatchObject({ applied: 'substitute', tax: 2600 });
+    expect(gain({ otherIncomeType: 'employee', otherTaxableIncome: 20000, capitalGainMethod: 'ordinary' }).tax).toBeCloseTo(after - before + 200, 8);
+  });
+  it('conta gli anni di possesso già trascorsi e usa il costo d’acquisto originario', () => {
+    const base = { ...defaultTaxProfile('italy'), yearsAlreadyOwned: 3, originalTaxCost: 120000 };
+    const params = { ...DEFAULT_PARAMS, anni_investimento: 2, costo_ristrutturazione: 10000 };
+    const r = calculateInvestment({ ...params, taxProfile: base });
+    expect(r.fiscal!.capitalGain!.taxBasis).toBe(130000);
+    expect(r.fiscal!.capitalGain!.gain).toBeCloseTo(200000 * 1.02 ** 2 - 130000, 6);
+    expect(calculateInvestment({ ...params, anni_investimento: 3, taxProfile: base }).fiscal!.capitalGain).toBeNull();
+    expect(calculateInvestment({ ...params, taxProfile: { ...base, originalTaxCost: 0 } }).warnings).toContain('italy_original_cost_missing');
+    expect(calculateInvestment({ ...params, taxProfile: defaultTaxProfile('italy') }).warnings).toContain('italy_ownership_missing');
+  });
+  it('con Superbonus tassa fino a 10 anni dai lavori e riconosce metà delle spese al 110% cedute dopo 5 anni', () => {
+    const gain = (years: number, p: object = {}) => italyCapitalGain2026({ ...defaultTaxProfile('italy'), yearsAlreadyOwned: 10, originalTaxCost: 100000,
+      superbonus: true, superbonusYearsElapsed: 4, superbonusTransferredCosts: 40000, ...p },
+    { years, netSalePrice: 300000, inflation: 1.02, purchasePrice: 1, purchaseCosts: 1, renovation: 5000, lastYear: { taxableRentalIncome: 0, vacantTaxableIncome: 0 } });
+    expect(gain(1)!.taxBasis).toBeCloseTo(100000 * 1.02 ** 11 + 5000, 6);
+    expect(gain(2)!.taxBasis).toBeCloseTo(100000 * 1.02 ** 12 + 5000 + 20000, 6);
+    expect(gain(6)).not.toBeNull();
+    expect(gain(7)).toBeNull();
+    expect(gain(1, { superbonus: false })).toBeNull();
+    expect(gain(1, { capitalGainExempt: true })).toBeNull();
+    // Acquisto recente: nessuna rivalutazione ISTAT del costo.
+    expect(gain(1, { yearsAlreadyOwned: 2 })!.taxBasis).toBe(105000);
+  });
+  it('i profili salvati prima del modello 3.4.0 conservano l’imposta di vendita manuale', () => {
+    const legacy: Record<string, unknown> = { ...defaultTaxProfile('italy'), exitTaxAmount: 7000 };
+    for (const key of ['exitTaxMode', 'capitalGainMethod', 'yearsAlreadyOwned', 'originalTaxCost', 'capitalGainExempt', 'superbonus', 'superbonusYearsElapsed', 'superbonusTransferredCosts']) delete legacy[key];
+    const parsed = parseTaxProfile(legacy);
+    expect(parsed).toMatchObject({ exitTaxMode: 'manual', capitalGainMethod: 'substitute', yearsAlreadyOwned: 0, superbonus: false });
+    expect(calculateInvestment({ ...DEFAULT_PARAMS, anni_investimento: 3, taxProfile: parsed }).fiscal!.exitTax).toBe(7000);
+    expect(() => parseTaxProfile({ ...legacy, yearsAlreadyOwned: 1.5 })).toThrow('yearsAlreadyOwned');
+    expect(() => parseTaxProfile({ ...legacy, capitalGainMethod: 'other' })).toThrow('capitalGainMethod');
   });
   it('segnala rendita mancante, imposte di acquisto nulle e aliquote fuori dai massimi abituali', () => {
     const base = { ...defaultTaxProfile('italy'), manualPurchaseTax: 5000 };

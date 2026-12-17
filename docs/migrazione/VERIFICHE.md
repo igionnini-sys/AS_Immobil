@@ -73,6 +73,7 @@ Configurazione Electron/AppImage x64 presente. Nessun host Linux disponibile per
 | N06 | Annualizzazione con capitale finale negativo restituisce valore assente e spiegazione, mai numeri complessi nel JSON |
 | N07 | Debito residuo del mutuo facoltativo: flusso iniziale pari al capitale proprio, tasso implicito da debito, rata e anni, estinzione del debito residuo alla vendita. Con debito zero i risultati coincidono con la baseline; test su piano di ammortamento, equivalenza del ROI senza leva e validazione |
 | N08 | Solo sezioni Italia e Germania: costi fissi e assicurazione del primo anno pari agli importi inseriti, manutenzione sul valore a inizio anno, primo adeguamento del canone dopo N anni interi. La sezione Generale resta identica alla baseline |
+| N09 | Versamenti successivi al capitale iniziale: il ROE usa il capitale versato, CAGR e ROE annualizzato sono assenti. Vale in tutte le sezioni; senza versamenti successivi i risultati coincidono con la baseline |
 | N09 | TIR con più cambi di segno: se i flussi cumulati partono negativi e cambiano segno una sola volta (criterio di Norström) si riporta l'unico TIR positivo con un avviso; negli altri casi resta l'esito ambiguo. Massimi di assicurazione, costi fissi e rata portati a 10^12 EUR come gli altri importi; nessun caso della baseline dipendeva dai limiti della UI Python |
 | N10 | Solo sezioni Italia e Germania: con sola ristrutturazione e acquisto a zero l'immobile è già posseduto e non si applicano imposte di acquisto |
 

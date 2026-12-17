@@ -77,6 +77,19 @@ Rimangono aperte le verifiche native e i limiti di piattaforma della conversione
 - Modificato `scripts/desktop-run.mjs` affinché l'app interattiva sia avviata senza nascondere la finestra. Il rendering software e la gestione degli errori di avvio restano attivi.
 - Lint e 68 test superati; prova `avvia.bat --smoke-test --smoke-show` da ripetere dopo ogni modifica all'avvio. La conferma nel normale utilizzo dell'utente rimane utile.
 
+## 16 dicembre 2026 — Plusvalenza, detrazione lavori e capienza IRPEF
+
+- Modello investimento `3.4.0`: imposta italiana sulla plusvalenza calcolata e inclusa nei flussi (26%, IRPEF o la minore), anni di possesso già trascorsi, costo d'acquisto originario, esenzioni e regole Superbonus. I profili precedenti restano in modalità manuale.
+- Modello compra/affitta `1.2.0`: percentuale dei lavori da anno di pagamento e abitazione principale, detrazioni limitate a IRPEF dovuta e spesa massima oltre 75.000 EUR. Gli scenari precedenti conservano percentuale e detrazioni piene.
+- Confronto casuale fra motore precedente e nuovo su 8.000 scenari nel formato precedente: nessun valore diverso, cambiano solo alcuni avvisi.
+- Da fare dopo la pubblicazione della legge di bilancio 2027: aggiornare `ITALY_RENOVATION_RATES` e l'avviso `br_renovation_2027`.
+
+## 17 dicembre 2026 — Versamenti successivi e confronto col portafoglio
+
+- Modello investimento `3.5.0`: se i saldi annui non coprono le spese, i versamenti richiesti sono esposti nei risultati, entrano nel ROE e sono investiti anche nel portafoglio di confronto. CAGR e ROE annualizzato sono assenti in quei casi; resta il TIR.
+- Con la cedolare, la simulazione di un nuovo accordo vale anche per l'adeguamento all'inflazione; prima la scelta non aveva effetto.
+- Migliaia sempre separate negli importi in italiano (8.958,84 € invece di 8958,84 €).
+
 ## Regole per aggiornare questo registro
 
 Al termine di ogni attività significativa aggiornare anche `stato.json`: stato della fase, elenco file, comando di verifica, esito, problemi aperti e prossimo passo. Stati ammessi: `todo`, `in_progress`, `done`, `blocked`. Una fase è `done` solo quando soddisfa i criteri di uscita; usare `blocked` solo per impedimenti concreti, con descrizione di ciò che manca.

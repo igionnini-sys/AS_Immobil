@@ -130,8 +130,32 @@ describe('Comprare o affittare', () => {
       const archive = parseArchive(mocks.files.get('archive')!);
       expect(archive.preferences.section).toBe('buy_rent_italy');
       expect(archive.draft!.inputs).toMatchObject({ kind: 'buy_rent', country: 'italy', prezzo_acquisto: 300000, quota_finanziata_perc: 0 });
-      expect(archive.scenarios[0]).toMatchObject({ name: 'Casa in contanti', modelVersion: '1.1.0' });
+      expect(archive.scenarios[0]).toMatchObject({ name: 'Casa in contanti', modelVersion: '1.2.0' });
     });
+  });
+  it('calcola la percentuale dei lavori e limita le detrazioni al reddito indicato', async () => {
+    const user = userEvent.setup(); render(<App />); await expert();
+    await user.click(await screen.findByRole('button', { name: 'Comprare o affittare' }));
+    const year = () => screen.getByRole('combobox', { name: /Anno di pagamento dei lavori/ });
+    await user.selectOptions(year(), '2027');
+    expect(year().textContent).toContain('2027 · 36');
+    await user.click(screen.getByRole('checkbox', { name: /Sarà l’abitazione principale/ }));
+    expect(year().textContent).toContain('2027 · 30');
+    await user.click(screen.getByRole('checkbox', { name: /Sarà l’abitazione principale/ }));
+    expect(screen.queryByRole('spinbutton', { name: /Detrazione ristrutturazione/ })).toBeNull();
+    expect(screen.queryByRole('spinbutton', { name: /Figli a carico/ })).toBeNull();
+    fireEvent.change(screen.getByRole('spinbutton', { name: /Reddito imponibile di chi detrae/ }), { target: { value: '90000' } });
+    expect(screen.getByRole('spinbutton', { name: /Figli a carico/ })).toBeTruthy();
+    fireEvent.change(screen.getByRole('spinbutton', { name: /Reddito imponibile di chi detrae/ }), { target: { value: '10000' } });
+    await user.click(screen.getByRole('button', { name: 'Calcola il confronto' }));
+    expect(screen.getByText(/Una parte delle detrazioni su interessi e lavori va persa/)).toBeTruthy();
+    expect(screen.getByText(/lavori pagati nel 2027 è usata la legge vigente/)).toBeTruthy();
+    expect(screen.getByRole('columnheader', { name: 'Detrazioni perse' })).toBeTruthy();
+    // Senza calcolo automatico torna la percentuale inserita; senza limite spariscono i dati sul reddito.
+    await user.click(screen.getByRole('checkbox', { name: /Calcola la percentuale di detrazione/ }));
+    expect(screen.getByRole('spinbutton', { name: /Detrazione ristrutturazione/ })).toBeTruthy();
+    await user.click(screen.getByRole('checkbox', { name: /Limita le detrazioni/ }));
+    expect(screen.queryByRole('spinbutton', { name: /Reddito imponibile di chi detrae/ })).toBeNull();
   });
   it('è un’area separata con bozza, scenari ed export propri', async () => {
     const user = userEvent.setup(); const view = render(<App />); await expert();
@@ -203,7 +227,7 @@ describe('Flussi UI', () => {
     await user.click(screen.getByRole('button', { name: 'Italia' }));
     await user.selectOptions(screen.getByRole('combobox', { name: /Durante lo sfitto/ }), 'yes');
     fireEvent.change(screen.getByRole('spinbutton', { name: /Aliquota IMU durante lo sfitto/ }), { target: { value: '9.5' } });
-    await user.click(screen.getByRole('checkbox', { name: /Simula un nuovo canone/ }));
+    await user.click(screen.getByRole('checkbox', { name: /Nuovo contratto a ogni intervallo/ }));
     await user.selectOptions(screen.getByRole('combobox', { name: /Tipo prevalente dell’altro reddito/ }), 'pension');
     await user.click(screen.getByRole('button', { name: 'Calcola investimento' }));
     expect(screen.getByText('Imponibile sfitto IRPEF')).toBeTruthy();
@@ -253,11 +277,26 @@ describe('Flussi UI', () => {
     expect(screen.getByTestId('total-profit')).toBeTruthy();
     await waitFor(() => expect(inv(parseArchive(mocks.files.get('archive')!).draft!.inputs).taxProfile!.customFlows[0].annualAmount).toBe(1200));
   });
+  it('mostra i versamenti aggiuntivi e nasconde il CAGR quando i canoni non bastano', async () => {
+    const user = userEvent.setup(); render(<App />); await expert();
+    await user.click(await screen.findByRole('button', { name: 'Calcola investimento' }));
+    expect(screen.queryByTestId('later-contributions')).toBeNull();
+    fireEvent.change(screen.getByRole('spinbutton', { name: /Affitto Lordo Mensile/ }), { target: { value: '0' } });
+    await user.click(screen.getByRole('button', { name: 'Calcola investimento' }));
+    expect(screen.getByTestId('later-contributions').textContent).toContain('€');
+    expect(screen.getByTestId('portfolio-contributed').textContent).toContain('€');
+    expect(screen.getByText('CAGR nominale').parentElement!.textContent).toContain('—');
+    expect(screen.getByText(/oltre al capitale iniziale servono altri versamenti/)).toBeTruthy();
+  });
   it('calcola, segnala risultati obsoleti, salva uno scenario e lo ritrova alla riapertura', async () => {
     const user = userEvent.setup(); const view = render(<App />); await expert();
     await screen.findByRole('button', { name: 'Calcola investimento' });
     await user.click(screen.getByRole('button', { name: 'Calcola investimento' }));
     expect(screen.getByTestId('total-profit').textContent).toContain('€');
+    expect(screen.getByRole('region', { name: 'Confronto con un portafoglio teorico' })).toBeTruthy();
+    const gap = screen.getByTestId('portfolio-gap').textContent;
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Rendimento annuo azioni (%)' }), { target: { value: '1' } });
+    expect(screen.getByTestId('portfolio-gap').textContent).not.toBe(gap);
     expect(screen.getByText(/Calcolo semplificato basato sul valore/)).toBeTruthy();
     const rent = screen.getByRole('spinbutton', { name: /Affitto Lordo Mensile/ });
     fireEvent.change(rent, { target: { value: '1500' } });

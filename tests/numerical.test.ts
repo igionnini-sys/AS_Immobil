@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { calculateInvestment, calculateIrr, DEFAULT_PARAMS, mortgageBalance, mortgagePlan, npv, parseParams, validateParams, type InvestmentParams } from '@immobil/core';
+import { calculateInvestment, calculateIrr, comparePortfolio, DEFAULT_PARAMS, defaultTaxProfile, externalContributions, mortgageBalance, mortgagePlan, npv, parseParams, validateParams, type InvestmentParams } from '@immobil/core';
 
 interface LegacyCase { id: string; params: Record<string, number | string>; status: string; legacyResult?: Record<string, unknown> }
 const baseline = JSON.parse(readFileSync(new URL('../docs/migrazione/baseline.json', import.meta.url), 'utf8')) as { cases: LegacyCase[] };
@@ -27,6 +27,8 @@ describe('Parità con Python, escluse le rettifiche dichiarate del modello 2', (
         ['rendimento_totale_reale', 'cagr_reale', 'roi_reale', 'roe_reale', 'cash_flows_real', 'tir_reale'].forEach(k => omitted.add(k));
       }
       if (Number(fixture.params.rata_mutuo_mensile) > 0 && Number(fixture.params.anni_restanti_mutuo) > 0) omitted.add('roi_reale');
+      // N09: con versamenti successivi CAGR non definito e ROE sul capitale versato.
+      if (result.versamenti_aggiuntivi > 0) ['cagr_nominale', 'cagr_reale', 'roe_nominale', 'roe_reale', 'roe_annualizzato'].forEach(k => omitted.add(k));
       if (result.irrNominal.status === 'ambiguous') omitted.add('tir_nominale');
       if (result.irrReal.status === 'ambiguous') omitted.add('tir_reale');
       for (const [key, expected] of Object.entries(fixture.legacyResult!)) {
@@ -97,7 +99,8 @@ describe('Mutuo con debito residuo', () => {
     expect(r.mutuo!.debito_residuo_finale).toBeCloseTo(residual, 6);
     expect(r.rendimento_totale_nominale).toBeCloseTo(r.cash_flows_nominal.reduce((s, v) => s + v, 0), 6);
     expect(r.rendimento_totale_reale).toBeCloseTo(r.cash_flows_real.reduce((s, v) => s + v, 0), 6);
-    expect(r.roe_nominale).toBeCloseTo(r.rendimento_totale_nominale / 40000 * 100, 8);
+    expect(r.roe_nominale).toBeCloseTo(r.rendimento_totale_nominale / r.capitale_versato * 100, 8);
+    expect(r.capitale_versato).toBeCloseTo(40000 - r.totale_affitti_netti, 6);
     expect(r.tir_nominale).toBeCloseTo(calculateIrr(r.cash_flows_nominal).value! * 100, 8);
     expect(r.tir_nominale!).toBeGreaterThan(calculateInvestment(DEFAULT_PARAMS).tir_nominale!);
     expect(r.warnings).not.toContain('mortgage_debt_missing');
@@ -127,6 +130,70 @@ describe('Mutuo con debito residuo', () => {
     expect(issue({ debito_residuo_mutuo: 200000, rata_mutuo_mensile: 5000, anni_restanti_mutuo: 10 })).toEqual(['debito_residuo_mutuo:mortgage']);
     expect(issue({ debito_residuo_mutuo: -1 })).toEqual(['debito_residuo_mutuo:range']);
     expect(issue({ debito_residuo_mutuo: 120000, rata_mutuo_mensile: 1000, anni_restanti_mutuo: 10 })).toEqual([]);
+  });
+  it('somma perizia e istruttoria ai costi del mutuo e al capitale proprio, non al debito', () => {
+    const fee = 1800;
+    const withFee = calculateInvestment({ ...leveraged, costi_iniziali_mutuo: fee });
+    const without = calculateInvestment(leveraged);
+    const cash = calculateInvestment(DEFAULT_PARAMS);
+    expect(withFee.capitale_proprio).toBeCloseTo(without.capitale_proprio + fee, 8);
+    expect(withFee.investimento_iniziale).toBe(without.investimento_iniziale);
+    expect(withFee.cash_flows_nominal[0]).toBeCloseTo(without.cash_flows_nominal[0] - fee, 8);
+    expect(withFee.totale_costi_mutuo).toBeCloseTo(without.totale_costi_mutuo + fee, 8);
+    expect(withFee.rendimento_totale_nominale).toBeCloseTo(without.rendimento_totale_nominale - fee, 6);
+    expect(withFee.rendimento_totale_reale).toBeCloseTo(without.rendimento_totale_reale - fee, 6);
+    expect(withFee.roi_nominale).toBeCloseTo(cash.roi_nominale, 8);
+    expect(withFee.roi_reale).toBeCloseTo(cash.roi_reale, 8);
+    expect(withFee.mutuo!.debito_iniziale).toBe(160000);
+    expect(withFee.tir_nominale!).toBeLessThan(without.tir_nominale!);
+    const { costi_iniziali_mutuo: omitted, ...older } = DEFAULT_PARAMS;
+    expect(omitted).toBe(0);
+    expect(parseParams(older).costi_iniziali_mutuo).toBe(0);
+    expect(calculateInvestment(parseParams(older)).rendimento_totale_nominale).toBeCloseTo(cash.rendimento_totale_nominale, 8);
+  });
+});
+
+describe('Versamenti successivi al capitale iniziale', () => {
+  // Caso reale: affitto fermo in cedolare e saldo negativo in tutti i 20 anni.
+  const scenario: InvestmentParams = { ...DEFAULT_PARAMS, valore_immobile: 128000, costo_acquisto: 128000, affitto_lordo: 7800, rivalutazione_annua: 3,
+    anni_investimento: 20, commissione_iniziale: 7000, commissione_finale: 7000, costi_assicurazione_euro: 150, costi_gestione_euro: 150,
+    manutenzione_straordinaria_perc: 2, rata_mutuo_mensile: 550, anni_restanti_mutuo: 20, debito_residuo_mutuo: 100000, costi_iniziali_mutuo: 1000,
+    tipo_adeguamento: 'inflation', taxProfile: { ...defaultTaxProfile('italy'), otherTaxableIncome: 20000 } };
+  it('usa i saldi accantonati prima di chiedere denaro nuovo', () => {
+    expect(externalContributions([10, -4, -10, 5, -2])).toEqual([0, 0, 4, 0, 0]);
+    expect(externalContributions([-5, 20, -5])).toEqual([5, 0, 0]);
+  });
+  it('conta i versamenti nel ROE e non mostra un CAGR sul solo capitale iniziale', () => {
+    const r = calculateInvestment(scenario);
+    expect(r.rendimento_totale_nominale).toBeCloseTo(57224.07, 2);
+    expect(r.capitale_proprio).toBe(36000);
+    expect(r.versamenti_aggiuntivi).toBeCloseTo(130958.17, 2);
+    expect(r.capitale_versato).toBeCloseTo(166958.17, 2);
+    expect(r.roe_nominale).toBeCloseTo(57224.07 / 166958.17 * 100, 4);
+    expect(r.cagr_nominale).toBeNull(); expect(r.cagr_reale).toBeNull(); expect(r.roe_annualizzato).toBeNull();
+    expect(r.tir_nominale).toBeCloseTo(2.5066, 3);
+    expect(r.warnings).toContain('external_contributions');
+    expect(r.warnings).not.toContain('annualization_unavailable');
+  });
+  it('investe nel portafoglio gli stessi versamenti dell’immobile', () => {
+    const r = calculateInvestment(scenario);
+    const c = comparePortfolio(r.cash_flows_nominal, 2, { equityShare: 60, equityReturn: 7, bondReturn: 3.25, gainTax: 13 }, r.versamenti_annuali)!;
+    const gross = r.versamenti_annuali.reduce((s, v, i) => s + v * 1.055 ** (19 - i), 36000 * 1.055 ** 20);
+    expect(c.contributions).toBeCloseTo(r.versamenti_aggiuntivi, 8);
+    expect(c.gross).toBeCloseTo(gross, 6);
+    expect(c.tax).toBeCloseTo((gross - r.capitale_versato) * 0.13, 6);
+    expect(c.property).toBeCloseTo(231182.24 - 7000, 2);
+    expect(c.property).toBeCloseTo(r.capitale_versato + r.rendimento_totale_nominale, 6);
+    expect(c.gap).toBeCloseTo(c.property - c.net, 8);
+    // Il TIR dell'immobile (2,5%) è sotto quello del portafoglio: il divario deve avere lo stesso segno.
+    expect(c.netRate!).toBeGreaterThan(r.irrNominal.value!);
+    expect(c.gap).toBeLessThan(0);
+  });
+  it('lascia invariati CAGR e ROE se i canoni bastano', () => {
+    const r = calculateInvestment(DEFAULT_PARAMS);
+    expect(r.versamenti_aggiuntivi).toBe(0);
+    expect(r.cagr_nominale).not.toBeNull();
+    expect(r.roe_nominale).toBeCloseTo(r.rendimento_totale_nominale / r.capitale_proprio * 100, 10);
   });
 });
 

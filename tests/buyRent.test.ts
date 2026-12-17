@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calculateBuyVsRent, DEFAULT_BUY_RENT, DEFAULT_BUY_RENT_GERMANY, GERMAN_TRANSFER_TAX_2026, parseScenarioInputs, scenarioSection, validateBuyRent, type BuyRentParams } from '@immobil/core';
+import { calculateBuyVsRent, defaultBuyRent, DEFAULT_BUY_RENT, DEFAULT_BUY_RENT_GERMANY, GERMAN_TRANSFER_TAX_2026, parseScenarioInputs, scenarioSection, validateBuyRent, type BuyRentParams } from '@immobil/core';
 
 /** Parametri del foglio Comprare_vs_Affittare.xlsx: l'inquilino non paga il condominio. */
 const EXCEL: BuyRentParams = { ...DEFAULT_BUY_RENT, condominio_inquilino: false };
@@ -97,6 +97,61 @@ describe('Comprare o affittare: correzioni al foglio', () => {
   });
   it('se il proprietario non resta mai avanti non c’è anno di pareggio', () => {
     expect(calculateBuyVsRent({ ...base, rivalutazione_perc: 0, canone_mensile: 500, anni: 10 }).breakEvenYear).toBeNull();
+  });
+});
+
+describe('Comprare o affittare: detrazioni italiane', () => {
+  const base = { ...DEFAULT_BUY_RENT, anni: 12 };
+  it('ricava la percentuale dei lavori da anno di pagamento e abitazione principale', () => {
+    const rate = (p: Partial<BuyRentParams>) => calculateBuyVsRent({ ...base, ...p }).renovationRate;
+    expect([rate({}), rate({ abitazione_principale: false })]).toEqual([50, 36]);
+    expect([rate({ anno_lavori: 2027 }), rate({ anno_lavori: 2027, abitazione_principale: false })]).toEqual([36, 30]);
+    expect(rate({ detrazione_lavori_auto: false, detrazione_ristrutturazione_perc: 42 })).toBe(42);
+    expect(calculateBuyVsRent({ ...base, anno_lavori: 2027 }).years[0].renovationDeduction).toBeCloseTo(540, 9);
+    expect(calculateBuyVsRent({ ...base, anno_lavori: 2027 }).warnings).toContain('br_renovation_2027');
+    expect(calculateBuyVsRent(base).warnings).not.toContain('br_renovation_2027');
+    expect(calculateBuyVsRent({ ...base, detrazione_lavori_auto: false, abitazione_principale: false }).warnings).toContain('br_renovation_rate');
+  });
+  it('un nuovo confronto parte dall’anno in corso, fra quelli con aliquota nota', () => {
+    const year = (text: string) => defaultBuyRent('italy', new Date(text)).anno_lavori;
+    expect([year('2025-06-01'), year('2026-12-16'), year('2027-01-02'), year('2029-01-02')]).toEqual([2026, 2026, 2027, 2027]);
+  });
+  it('non detrae più dell’IRPEF dovuta', () => {
+    // Dipendente a 12.000 EUR: 2.760 di imposta lorda meno 1.955 di detrazione da lavoro. Interessi 760, lavori 750.
+    const r = calculateBuyVsRent({ ...base, reddito_imponibile: 12000 });
+    expect(r.years[0].interestDeduction).toBeCloseTo(760, 9);
+    expect(r.years[0].renovationDeduction).toBeCloseTo(45, 9);
+    expect(r.years[0].lostDeductions).toBeCloseTo(705, 9);
+    expect(r.warnings).toContain('br_deductions_limited');
+    expect(r.warnings).not.toContain('br_deductions_capacity');
+    const enough = calculateBuyVsRent(base);
+    expect(enough.years.every(y => Math.abs(y.lostDeductions) < 1e-9)).toBe(true);
+    expect(enough.warnings).not.toContain('br_deductions_limited');
+    const none = calculateBuyVsRent({ ...base, reddito_imponibile: 0 }).years[0];
+    expect([none.interestDeduction, none.renovationDeduction]).toEqual([0, 0]);
+  });
+  it('oltre 75.000 € limita la spesa detraibile secondo reddito e figli a carico', () => {
+    const first = (p: Partial<BuyRentParams>) => calculateBuyVsRent({ ...base, ristrutturazione: 96000, reddito_imponibile: 90000, ...p }).years[0];
+    // Spesa dell'anno: 9.600 EUR di lavori e 4.000 di interessi. Senza figli il limite è 7.000: si usano i lavori, al 50%.
+    expect(first({})).toMatchObject({ interestDeduction: 0, renovationDeduction: 3500 });
+    expect(first({}).lostDeductions).toBeCloseTo(5560 - 3500, 9);
+    expect(first({ figli_a_carico: 1 }).renovationDeduction).toBeCloseTo(4800, 9);
+    expect(first({ figli_a_carico: 1 }).interestDeduction).toBeCloseTo(200 * 0.19, 9);
+    expect(first({ figli_a_carico: 3 }).interestDeduction).toBeCloseTo(760, 9);
+    expect(first({ reddito_imponibile: 120000 }).renovationDeduction).toBeCloseTo(2000, 9);
+    expect(first({ reddito_imponibile: 75000 }).lostDeductions).toBeCloseTo(0, 9);
+    // Con una percentuale sotto il 19% conviene tenere prima gli interessi.
+    const low = first({ detrazione_lavori_auto: false, detrazione_ristrutturazione_perc: 10 });
+    expect(low.interestDeduction).toBeCloseTo(760, 9);
+    expect(low.renovationDeduction).toBeCloseTo(300, 9);
+  });
+  it('gli scenari precedenti conservano percentuale inserita e detrazioni senza limiti', () => {
+    const legacy: Record<string, unknown> = { ...base, abitazione_principale: false };
+    for (const key of ['detrazione_lavori_auto', 'anno_lavori', 'limita_detrazioni', 'reddito_imponibile', 'tipo_reddito', 'figli_a_carico']) delete legacy[key];
+    const parsed = parseScenarioInputs(legacy) as BuyRentParams;
+    expect(parsed).toMatchObject({ detrazione_lavori_auto: false, limita_detrazioni: false, detrazione_ristrutturazione_perc: 50 });
+    expect(calculateBuyVsRent(parsed).years[0].renovationDeduction).toBeCloseTo(750, 9);
+    expect(validateBuyRent({ ...base, tipo_reddito: 'altro' })).toEqual([{ field: 'tipo_reddito', code: 'required' }]);
   });
 });
 

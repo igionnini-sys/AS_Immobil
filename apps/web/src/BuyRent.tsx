@@ -1,20 +1,22 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
-import { BUY_RENT_RULES, buyRentFieldApplies, GERMAN_TRANSFER_TAX_2026, type BuyRentBooleanField, type BuyRentCountry, type BuyRentIssue, type BuyRentNumericField, type BuyRentParams, type BuyRentResult, type BuyRentYear } from '@immobil/core';
+import { BUY_RENT_RULES, buyRentFieldApplies, GERMAN_TRANSFER_TAX_2026, ITALY_RENOVATION_YEARS, italyRenovationRate, type BuyRentBooleanField, type BuyRentCountry, type BuyRentIssue, type BuyRentNumericField, type BuyRentParams, type BuyRentResult, type BuyRentYear } from '@immobil/core';
 import { currency, percentage, translations, translator, type Language } from '@immobil/i18n';
 
-type BuyRentField = BuyRentNumericField | BuyRentBooleanField;
+type BuyRentField = BuyRentNumericField | BuyRentBooleanField | 'tipo_reddito';
 /** Gruppi della sezione: sono anche i passi della procedura guidata. I campi di un solo Paese sono filtrati. */
 export const BUY_RENT_GROUPS: { id: 'br_purchase' | 'br_mortgage' | 'br_owner' | 'br_rent' | 'br_invest'; fields: BuyRentField[] }[] = [
   { id: 'br_purchase', fields: ['prezzo_acquisto', 'imposta_trasferimento_perc', 'rendita_catastale', 'abitazione_principale', 'prima_casa', 'venditore_impresa', 'prezzo_valore',
-    'notaio_acquisto', 'agenzia_acquisto_perc', 'ristrutturazione', 'detrazione_ristrutturazione_perc'] },
+    'notaio_acquisto', 'agenzia_acquisto_perc', 'ristrutturazione', 'detrazione_lavori_auto', 'anno_lavori', 'detrazione_ristrutturazione_perc'] },
   { id: 'br_mortgage', fields: ['quota_finanziata_perc', 'tasso_mutuo_perc', 'durata_mutuo_anni', 'notaio_mutuo', 'perizia_istruttoria', 'polizza_incendio'] },
   { id: 'br_owner', fields: ['spese_condominiali', 'manutenzione_perc', 'assicurazione_rc', 'imu_permille', 'rivalutazione_perc', 'costi_vendita_perc'] },
   { id: 'br_rent', fields: ['canone_mensile', 'crescita_canone_perc', 'cedolare_locatore', 'condominio_inquilino', 'mensilita_cauzione',
     'mensilita_agenzia_affitto', 'anni_cambio_casa', 'costo_trasloco', 'detrazione_affitto', 'anni_detrazione_affitto'] },
-  { id: 'br_invest', fields: ['risparmio_annuo', 'rendimento_etf_perc', 'tassazione_etf_perc', 'teilfreistellung_perc', 'basiszins_perc', 'sparerpauschbetrag', 'inflazione_perc', 'anni'] },
+  { id: 'br_invest', fields: ['risparmio_annuo', 'limita_detrazioni', 'reddito_imponibile', 'tipo_reddito', 'figli_a_carico', 'rendimento_etf_perc', 'tassazione_etf_perc', 'teilfreistellung_perc', 'basiszins_perc', 'sparerpauschbetrag', 'inflazione_perc', 'anni'] },
 ];
 const MORTGAGE_DETAILS: BuyRentField[] = ['tasso_mutuo_perc', 'durata_mutuo_anni', 'notaio_mutuo', 'perizia_istruttoria', 'polizza_incendio'];
-const isBoolean = (field: BuyRentField): field is BuyRentBooleanField => !(field in BUY_RENT_RULES);
+const INCOME_DETAILS: BuyRentField[] = ['reddito_imponibile', 'tipo_reddito', 'figli_a_carico'];
+const isBoolean = (field: BuyRentField): field is BuyRentBooleanField => field !== 'tipo_reddito' && !(field in BUY_RENT_RULES);
+const INCOME_TYPES: BuyRentParams['tipo_reddito'][] = ['employee', 'pension', 'self_employed', 'none'];
 /** Testo del Paese (br_de_…) se esiste, altrimenti quello comune (br_…); null se manca anche quello. */
 function countryText(language: Language, country: BuyRentCountry, key: string): string | null {
   const dictionary: Record<string, string> = translations[language];
@@ -24,7 +26,9 @@ export const buyRentLabel = (language: Language, country: BuyRentCountry, field:
 
 /** Campi rilevanti con Paese e scelte correnti: quelli nascosti conservano il valore ma non incidono sul calcolo. */
 export function visibleBuyRentFields(fields: BuyRentField[], p: BuyRentParams): BuyRentField[] {
-  return fields.filter(f => buyRentFieldApplies(f, p.country) && !(f === 'prezzo_valore' && p.venditore_impresa)
+  const italy = p.country === 'italy';
+  return fields.filter(f => buyRentFieldApplies(f, p.country) && !(f === 'detrazione_ristrutturazione_perc' && italy && p.detrazione_lavori_auto)
+    && !(INCOME_DETAILS.includes(f) && !p.limita_detrazioni) && !(f === 'figli_a_carico' && !(p.reddito_imponibile > 75000)) && !(f === 'prezzo_valore' && p.venditore_impresa)
     && !(f === 'imu_permille' && p.abitazione_principale) && !(MORTGAGE_DETAILS.includes(f) && p.quota_finanziata_perc === 0));
 }
 
@@ -49,6 +53,13 @@ export function BuyRentFields({ fields, params, issues, language, onChange }: {
     const label = buyRentLabel(language, params.country, field);
     if (isBoolean(field)) return <label className="tax-check br-check" key={field}><input type="checkbox" name={field} checked={params[field]}
       onChange={e => onChange({ ...params, [field]: e.target.checked })} /><span>{label}</span></label>;
+    if (field === 'tipo_reddito') return <label className="field" key={field}><span>{label}</span><select name={field} value={params.tipo_reddito}
+      onChange={e => onChange({ ...params, tipo_reddito: e.target.value as BuyRentParams['tipo_reddito'] })}>
+      {INCOME_TYPES.map(key => <option key={key} value={key}>{t(`incomeType_${key}`)}</option>)}</select></label>;
+    if (field === 'anno_lavori') return <label className="field" key={field}><span>{label}</span><select name={field} value={params.anno_lavori}
+      onChange={e => onChange({ ...params, anno_lavori: Number(e.target.value) })}>
+      {ITALY_RENOVATION_YEARS.map(year => <option key={year} value={year}>{year} · {percentage(italyRenovationRate(year, params.abitazione_principale), language)}</option>)}
+    </select>{help && <small>{help}</small>}</label>;
     const rule = BUY_RENT_RULES[field], value = params[field];
     const message = issue && (issue.code === 'integer' ? t('integer') : issue.code === 'required' ? t('fiscalRequired') : `${t('range')}: ${rule.min}–${rule.max}`);
     const input = <label className={`field ${issue ? 'invalid-field' : ''}`} key={field}>
@@ -63,13 +74,14 @@ export function BuyRentFields({ fields, params, issues, language, onChange }: {
 }
 
 const PERCENT = (f: BuyRentField) => f.endsWith('_perc');
+const PLAIN: BuyRentField[] = ['anno_lavori', 'figli_a_carico'];
 const YEARS: BuyRentField[] = ['durata_mutuo_anni', 'anni_detrazione_affitto', 'anni_cambio_casa', 'anni'];
 /** Righe del riepilogo della procedura guidata. */
 export function buyRentSummaryRows(fields: BuyRentField[], p: BuyRentParams, language: Language): [string, string][] {
   const t = translator(language);
   return visibleBuyRentFields(fields, p).map(f => {
     const v = p[f];
-    const text = typeof v === 'boolean' ? t(v ? 'br_yes' : 'br_no') : PERCENT(f) ? percentage(v, language)
+    const text = typeof v === 'string' ? t(`incomeType_${v}`) : PLAIN.includes(f) ? String(v) : typeof v === 'boolean' ? t(v ? 'br_yes' : 'br_no') : PERCENT(f) ? percentage(v, language)
       : f === 'imu_permille' ? `${v}‰` : YEARS.includes(f) ? `${v} ${t('years')}` : f.startsWith('mensilita_') ? String(v) : currency(v, language);
     return [buyRentLabel(language, p.country, f), text];
   });
@@ -145,6 +157,7 @@ export function BuyRentResults({ result, params, language }: { result: BuyRentRe
   const u = result.upfront;
   const columns: [string, (y: BuyRentYear) => number][] = [
     ['property', y => y.propertyValue], ['br_col_owner_outflow', y => y.ownerOutflow], ['br_col_interest_deduction', y => y.interestDeduction + y.renovationDeduction],
+    ...(result.years.some(y => y.lostDeductions > 0) ? [['br_col_lost_deductions', (y: BuyRentYear) => y.lostDeductions] as [string, (y: BuyRentYear) => number]] : []),
     ['br_col_debt', y => y.debt], ['br_col_owner_invested', y => y.ownerInvested], ['br_col_rent', y => y.rent], ['br_col_tenant_outflow', y => y.tenantOutflow],
     ['br_col_tenant_invested', y => y.tenantInvested], ['br_owner_wealth', y => y.ownerWealth], ['br_tenant_wealth', y => y.tenantWealth],
     ['br_col_advantage', y => y.advantage], ['br_col_advantage_real', y => y.advantageReal],

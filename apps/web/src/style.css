@@ -49,6 +49,18 @@ main{max-width:1480px;padding:0 5%;margin:auto}.hero{display:flex;align-items:ce
 .wizard-nav .secondary{width:auto;min-width:120px}
 .wizard-nav .main-button{flex:1;width:auto}
 .mode-bar{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;margin:0 0 16px}
+
+/* Confronto con il portafoglio teorico */
+.portfolio-fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 14px;margin:16px 0 20px}
+.portfolio-fields .field{grid-column:auto}
+.portfolio-real{display:block;margin-top:4px;font-size:11px;color:#7b8870}
+.portfolio-note{margin:0 0 4px;font-size:12px;color:#6d7964;line-height:1.7}
+.portfolio-gap{margin-top:18px;padding-top:16px;border-top:1px solid #e8ece2;display:flex;justify-content:space-between;gap:12px;align-items:baseline}
+.portfolio-gap span{font-size:12px;color:#57634f}
+.portfolio-gap strong{font-size:22px;letter-spacing:-.4px;font-variant-numeric:tabular-nums}
+.portfolio-gap.ahead strong{color:#204f38}
+.portfolio-gap.behind strong{color:#8d4a34}
+@media(max-width:740px){.portfolio-fields{grid-template-columns:1fr 1fr}.portfolio-gap{align-items:flex-start;flex-direction:column;gap:6px}}
 .mode-bar .secondary{width:auto}
 @media(max-width:740px){.wizard-main{padding-top:20px}.wizard-progress{padding:0 16px 14px}.wizard-body,.wizard-nav{padding:18px 16px}.wizard-body .fields{grid-template-columns:minmax(0,1fr)}.wizard-nav .secondary{min-width:0}}
 

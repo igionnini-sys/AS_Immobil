@@ -3,7 +3,9 @@
  * (o vende quote se manca). A ogni anno si confrontano i patrimoni come se tutto venisse liquidato.
  * Modello derivato dal foglio Comprare_vs_Affittare.xlsx, con regole 2026 per Italia e Germania: fonti e limiti in docs/FISCALITA.md.
  */
-export const BUY_RENT_MODEL_VERSION = '1.1.0';
+import { italyDeductibleExpenseCap2026, italyDeductionCapacity2026, type ItalyIncomeType } from './fiscal';
+
+export const BUY_RENT_MODEL_VERSION = '1.2.0';
 export type BuyRentCountry = 'italy' | 'germany';
 
 export interface BuyRentParams {
@@ -12,6 +14,12 @@ export interface BuyRentParams {
   country: BuyRentCountry;
   /** Risparmio annuo disponibile per entrambi prima di rata o canone, al valore del primo anno; cresce con l'inflazione. */
   risparmio_annuo: number;
+  /** Italia: interessi e lavori si detraggono solo entro l'IRPEF dovuta e il limite di spesa oltre 75.000 EUR di reddito. */
+  limita_detrazioni: boolean;
+  /** Italia: reddito imponibile annuo di chi detrae, costante nella proiezione, e suo tipo prevalente. */
+  reddito_imponibile: number;
+  tipo_reddito: ItalyIncomeType;
+  figli_a_carico: number;
   prezzo_acquisto: number;
   /** Italia: rendita catastale non rivalutata, base del prezzo-valore e dell'IMU. */
   rendita_catastale: number;
@@ -28,7 +36,11 @@ export interface BuyRentParams {
   agenzia_acquisto_perc: number;
   perizia_istruttoria: number;
   ristrutturazione: number;
-  /** Italia: detrazione ristrutturazioni in 10 rate. Germania: riduzione §35c EStG per lavori energetici, in 3 anni. */
+  /** Italia: percentuale di detrazione dei lavori ricavata da anno di pagamento e abitazione principale. */
+  detrazione_lavori_auto: boolean;
+  /** Italia: anno in cui si pagano i lavori. */
+  anno_lavori: number;
+  /** Italia: detrazione ristrutturazioni in 10 rate, usata se non è automatica. Germania: riduzione §35c EStG per lavori energetici, in 3 anni. */
   detrazione_ristrutturazione_perc: number;
   rivalutazione_perc: number;
   costi_vendita_perc: number;
@@ -70,12 +82,20 @@ export interface BuyRentParams {
 export type BuyRentNumericField = { [K in keyof BuyRentParams]: BuyRentParams[K] extends number ? K : never }[keyof BuyRentParams];
 export type BuyRentBooleanField = { [K in keyof BuyRentParams]: BuyRentParams[K] extends boolean ? K : never }[keyof BuyRentParams];
 
+/** Detrazione per ristrutturazioni secondo l'anno di pagamento (art. 16-bis TUIR e art. 16 D.L. 63/2013), legge vigente al 16/12/2026.
+ * Il disegno di legge di bilancio 2027 propone di confermare 50% e 36% anche nel 2027: aggiornare la riga solo dopo la pubblicazione. */
+export const ITALY_RENOVATION_RATES: Record<number, { main: number; other: number }> = { 2026: { main: 50, other: 36 }, 2027: { main: 36, other: 30 } };
+export const ITALY_RENOVATION_YEARS = Object.keys(ITALY_RENOVATION_RATES).map(Number);
+export const italyRenovationRate = (year: number, mainResidence: boolean): number => ITALY_RENOVATION_RATES[year][mainResidence ? 'main' : 'other'];
+
 /** Valori di esempio del foglio originale; il canone è il 6,6% lordo annuo del prezzo. */
 export const DEFAULT_BUY_RENT: BuyRentParams = {
   kind: 'buy_rent', country: 'italy', risparmio_annuo: 25000,
+  limita_detrazioni: true, reddito_imponibile: 35000, tipo_reddito: 'employee', figli_a_carico: 0,
   prezzo_acquisto: 250000, rendita_catastale: 800, prima_casa: true, abitazione_principale: true,
   venditore_impresa: false, prezzo_valore: true, imposta_trasferimento_perc: 0, notaio_acquisto: 2500, notaio_mutuo: 1200,
-  agenzia_acquisto_perc: 3.66, perizia_istruttoria: 1500, ristrutturazione: 15000, detrazione_ristrutturazione_perc: 50,
+  agenzia_acquisto_perc: 3.66, perizia_istruttoria: 1500, ristrutturazione: 15000,
+  detrazione_lavori_auto: true, anno_lavori: 2026, detrazione_ristrutturazione_perc: 50,
   rivalutazione_perc: 2, costi_vendita_perc: 3,
   quota_finanziata_perc: 80, tasso_mutuo_perc: 3.5, durata_mutuo_anni: 25, polizza_incendio: 150,
   spese_condominiali: 1000, condominio_inquilino: true, manutenzione_perc: 1, assicurazione_rc: 100, imu_permille: 10.6,
@@ -95,7 +115,9 @@ export const DEFAULT_BUY_RENT_GERMANY: BuyRentParams = {
   canone_mensile: 1100, cedolare_locatore: false, detrazione_affitto: 0, anni_detrazione_affitto: 0, mensilita_agenzia_affitto: 0,
   tassazione_etf_perc: 26.375, teilfreistellung_perc: 30, basiszins_perc: 3.2, sparerpauschbetrag: 1000,
 };
-export const defaultBuyRent = (country: BuyRentCountry): BuyRentParams => ({ ...(country === 'germany' ? DEFAULT_BUY_RENT_GERMANY : DEFAULT_BUY_RENT) });
+/** Nuovo confronto: in Italia i lavori si ipotizzano pagati nell'anno in corso, fra quelli di cui è nota l'aliquota. */
+export const defaultBuyRent = (country: BuyRentCountry, today = new Date()): BuyRentParams => country === 'germany' ? { ...DEFAULT_BUY_RENT_GERMANY }
+  : { ...DEFAULT_BUY_RENT, anno_lavori: Math.min(Math.max(today.getFullYear(), ITALY_RENOVATION_YEARS[0]), ITALY_RENOVATION_YEARS[ITALY_RENOVATION_YEARS.length - 1]) };
 
 /** Grunderwerbsteuer 2026 per Land (percentuale del prezzo). Da verificare presso il Ministero delle finanze del Land prima del rogito. */
 export const GERMAN_TRANSFER_TAX_2026: Record<string, number> = {
@@ -106,7 +128,8 @@ export const GERMAN_TRANSFER_TAX_2026: Record<string, number> = {
 
 // Percentuali 0–100, IMU in per mille, importi in euro.
 export const BUY_RENT_RULES: Record<BuyRentNumericField, { min: number; max: number; integer?: boolean }> = {
-  risparmio_annuo: { min: 0, max: 1e9 }, prezzo_acquisto: { min: 5000, max: 1e10 }, rendita_catastale: { min: 0, max: 1e8 },
+  risparmio_annuo: { min: 0, max: 1e9 }, reddito_imponibile: { min: 0, max: 1e9 }, figli_a_carico: { min: 0, max: 20, integer: true },
+  anno_lavori: { min: ITALY_RENOVATION_YEARS[0], max: ITALY_RENOVATION_YEARS[ITALY_RENOVATION_YEARS.length - 1], integer: true }, prezzo_acquisto: { min: 5000, max: 1e10 }, rendita_catastale: { min: 0, max: 1e8 },
   imposta_trasferimento_perc: { min: 0, max: 15 },
   notaio_acquisto: { min: 0, max: 1e8 }, notaio_mutuo: { min: 0, max: 1e8 }, agenzia_acquisto_perc: { min: 0, max: 20 },
   perizia_istruttoria: { min: 0, max: 1e8 }, ristrutturazione: { min: 0, max: 1e10 }, detrazione_ristrutturazione_perc: { min: 0, max: 100 },
@@ -123,11 +146,13 @@ export const BUY_RENT_RULES: Record<BuyRentNumericField, { min: number; max: num
   teilfreistellung_perc: { min: 0, max: 100 }, basiszins_perc: { min: 0, max: 20 }, sparerpauschbetrag: { min: 0, max: 1e6 },
   anni: { min: 1, max: 60, integer: true },
 };
-const BOOLEAN_FIELDS: BuyRentBooleanField[] = ['prima_casa', 'abitazione_principale', 'venditore_impresa', 'prezzo_valore', 'condominio_inquilino', 'cedolare_locatore'];
+const BOOLEAN_FIELDS: BuyRentBooleanField[] = ['prima_casa', 'abitazione_principale', 'venditore_impresa', 'prezzo_valore', 'condominio_inquilino', 'cedolare_locatore',
+  'detrazione_lavori_auto', 'limita_detrazioni'];
 /** Campi che contano solo in un Paese: negli altri sono ignorati dal calcolo e nascosti nell'interfaccia. */
 export const BUY_RENT_COUNTRY_FIELDS: Record<BuyRentCountry, (keyof BuyRentParams)[]> = {
   italy: ['rendita_catastale', 'prima_casa', 'abitazione_principale', 'venditore_impresa', 'prezzo_valore', 'polizza_incendio',
-    'condominio_inquilino', 'imu_permille', 'cedolare_locatore', 'detrazione_affitto', 'anni_detrazione_affitto'],
+    'condominio_inquilino', 'imu_permille', 'cedolare_locatore', 'detrazione_affitto', 'anni_detrazione_affitto',
+    'detrazione_lavori_auto', 'anno_lavori', 'limita_detrazioni', 'reddito_imponibile', 'tipo_reddito', 'figli_a_carico'],
   germany: ['imposta_trasferimento_perc', 'teilfreistellung_perc', 'basiszins_perc', 'sparerpauschbetrag'],
 };
 export const buyRentFieldApplies = (field: keyof BuyRentParams, country: BuyRentCountry) =>
@@ -135,8 +160,11 @@ export const buyRentFieldApplies = (field: keyof BuyRentParams, country: BuyRent
 
 /** Campi introdotti con la scelta del Paese: le bozze precedenti sono italiane e li ricevono con i valori italiani. */
 const LEGACY_FIELDS: (keyof BuyRentParams)[] = ['country', 'imposta_trasferimento_perc', 'teilfreistellung_perc', 'basiszins_perc', 'sparerpauschbetrag'];
-const withLegacy = (data: Record<string, unknown>) => data.country === undefined
-  ? { ...Object.fromEntries(LEGACY_FIELDS.map(key => [key, DEFAULT_BUY_RENT[key]])), ...data } : data;
+/** Campi del modello 1.2.0: gli scenari precedenti conservano la percentuale inserita e le detrazioni senza limiti. */
+const LEGACY_DEDUCTIONS: Partial<BuyRentParams> = { detrazione_lavori_auto: false, anno_lavori: 2026, limita_detrazioni: false,
+  reddito_imponibile: DEFAULT_BUY_RENT.reddito_imponibile, tipo_reddito: DEFAULT_BUY_RENT.tipo_reddito, figli_a_carico: 0 };
+const withLegacy = (data: Record<string, unknown>): Record<string, unknown> => ({ ...LEGACY_DEDUCTIONS,
+  ...(data.country === undefined ? Object.fromEntries(LEGACY_FIELDS.map(key => [key, DEFAULT_BUY_RENT[key]])) : {}), ...data });
 
 export interface BuyRentIssue { field: keyof BuyRentParams; code: 'range' | 'integer' | 'boolean' | 'required' }
 export function validateBuyRent(value: unknown): BuyRentIssue[] {
@@ -149,6 +177,7 @@ export function validateBuyRent(value: unknown): BuyRentIssue[] {
     if (typeof v !== 'number' || !Number.isFinite(v) || v < rule.min || v > rule.max) issues.push({ field: field as BuyRentNumericField, code: 'range' });
     else if (rule.integer && !Number.isInteger(v)) issues.push({ field: field as BuyRentNumericField, code: 'integer' });
   }
+  if (!['none', 'employee', 'pension', 'self_employed'].includes(data.tipo_reddito as string)) issues.push({ field: 'tipo_reddito', code: 'required' });
   for (const field of BOOLEAN_FIELDS) if (typeof data[field] !== 'boolean') issues.push({ field, code: 'boolean' });
   // Il prezzo-valore usa la rendita: senza rendita non si può calcolare il registro.
   if (data.country === 'italy' && data.prezzo_valore === true && data.venditore_impresa === false && data.rendita_catastale === 0) issues.push({ field: 'rendita_catastale', code: 'required' });
@@ -186,6 +215,8 @@ const RULES = {
 export interface BuyRentYear {
   year: number; propertyValue: number;
   mortgagePayment: number; interest: number; debt: number; interestDeduction: number; renovationDeduction: number;
+  /** Italia: detrazioni su interessi e lavori perse per IRPEF insufficiente o per il limite di spesa oltre 75.000 EUR. */
+  lostDeductions: number;
   condo: number; maintenance: number; insurance: number; imu: number;
   /** Spesa netta dell'anno del proprietario; il risparmio residuo va nell'ETF. */
   ownerOutflow: number; ownerInvested: number; ownerPortfolio: number;
@@ -200,6 +231,8 @@ export interface BuyRentYear {
 }
 export interface BuyRentResult {
   modelVersion: string; country: BuyRentCountry; warnings: string[];
+  /** Percentuale di detrazione dei lavori applicata. */
+  renovationRate: number;
   loan: number; monthlyPayment: number;
   upfront: { registration: number; vat: number; mortgageAndCadastral: number; stampAndMortgageFee: number; mortgageSubstituteTax: number;
     transferTax: number; taxes: number; notary: number; agency: number; mortgageCosts: number; accessory: number; accessoryPercent: number };
@@ -301,9 +334,26 @@ export function calculateBuyVsRent(input: BuyRentParams, options: BuyRentOptions
   // Costo fiscale per la plusvalenza: prezzo, imposte e oneri dell'acquisto e lavori; esclusi i costi del finanziamento.
   const fiscalCost = p.prezzo_acquisto + registration + vat + mortgageAndCadastral + stampAndMortgageFee + transferTax + p.notaio_acquisto + agency + p.ristrutturazione;
   const renovationBase = parity ? p.ristrutturazione : Math.min(p.ristrutturazione, italy ? RULES.renovationCap : RULES.germanRenovationCap);
-  const renovationCredit = (year: number) => italy
-    ? (year <= RULES.renovationInstalments ? renovationBase * pct(p.detrazione_ristrutturazione_perc) / RULES.renovationInstalments : 0)
-    : renovationBase * pct(p.detrazione_ristrutturazione_perc) * (RULES.germanRenovationShares[year - 1] ?? 0);
+  const statutoryRate = italyRenovationRate(p.anno_lavori, mainResidence);
+  const renovationRate = italy && p.detrazione_lavori_auto ? statutoryRate : p.detrazione_ristrutturazione_perc;
+  // Italia: spesa detraibile dell'anno, interessi dell'abitazione principale e rata dei lavori, e quanto se ne può usare davvero.
+  // Il reddito resta costante come le regole. Parte oltre il limite di spesa: il contribuente rinuncia a quella con l'aliquota minore.
+  const limited = italy && p.limita_detrazioni && !parity;
+  const expenseCap = limited ? italyDeductibleExpenseCap2026(p.reddito_imponibile, p.figli_a_carico) : Infinity;
+  const capacity = limited ? italyDeductionCapacity2026(p.tipo_reddito, p.reddito_imponibile) : Infinity;
+  const italianDeductions = (year: number, interest: number) => {
+    const interestExpense = mainResidence ? Math.min(interest, RULES.interestDeductionCap) : 0;
+    const worksExpense = year <= RULES.renovationInstalments ? renovationBase / RULES.renovationInstalments : 0;
+    const interestRate = RULES.interestDeductionRate, worksRate = pct(renovationRate);
+    const full = interestExpense * interestRate + worksExpense * worksRate;
+    const worksFirst = worksRate >= interestRate;
+    const works = Math.min(worksExpense, worksFirst ? expenseCap : Math.max(0, expenseCap - interestExpense));
+    const mortgage = Math.min(interestExpense, worksFirst ? Math.max(0, expenseCap - worksExpense) : expenseCap);
+    const interestDeduction = Math.min(capacity, mortgage * interestRate);
+    const renovationDeduction = Math.min(capacity - interestDeduction, works * worksRate);
+    return { interestDeduction, renovationDeduction, lostDeductions: limited ? full - interestDeduction - renovationDeduction : 0 };
+  };
+  const germanRenovationCredit = (year: number) => renovationBase * pct(p.detrazione_ristrutturazione_perc) * (RULES.germanRenovationShares[year - 1] ?? 0);
   const imu = italy && !mainResidence ? p.rendita_catastale * RULES.revaluation * RULES.imuCoefficient * p.imu_permille / 1000 : 0;
   const tenantPaysCondo = !italy || (p.condominio_inquilino && !parity);
 
@@ -322,8 +372,8 @@ export function calculateBuyVsRent(input: BuyRentParams, options: BuyRentOptions
     const debt = !paying || year >= mortgageYears ? 0 : Math.max(0, balance(loan, rate, payment, 12 * year));
     const interest = paying ? mortgagePayment - (balance(loan, rate, payment, 12 * (year - 1)) - (year >= mortgageYears ? 0 : balance(loan, rate, payment, 12 * year))) : 0;
     // In Germania gli interessi del mutuo sulla casa abitata non sono deducibili.
-    const interestDeduction = italy && mainResidence ? RULES.interestDeductionRate * Math.min(interest, RULES.interestDeductionCap) : 0;
-    const renovationDeduction = renovationCredit(year);
+    const { interestDeduction, renovationDeduction, lostDeductions } = italy ? italianDeductions(year, interest)
+      : { interestDeduction: 0, renovationDeduction: germanRenovationCredit(year), lostDeductions: 0 };
     const condo = p.spese_condominiali * index;
     const maintenance = p.prezzo_acquisto * pct(p.manutenzione_perc) * index;
     // Italia: la polizza incendio e scoppio è richiesta dalla banca solo finché c'è il mutuo. In Germania è nelle Nebenkosten.
@@ -357,7 +407,7 @@ export function calculateBuyVsRent(input: BuyRentParams, options: BuyRentOptions
     const tenantWealth = tenant.liquidation(price) + tenantDeposit * inflation ** year;
     const ownerWealth = owner.liquidation(price) + saleNet - debt - capitalGainTax;
     const deflator = inflation ** year;
-    years.push({ year, propertyValue, mortgagePayment, interest, debt, interestDeduction, renovationDeduction, condo, maintenance, insurance, imu,
+    years.push({ year, propertyValue, mortgagePayment, interest, debt, interestDeduction, renovationDeduction, lostDeductions, condo, maintenance, insurance, imu,
       ownerOutflow, ownerInvested: ownerStep.invested, ownerPortfolio: owner.units * price, rent, tenantRegistration, agencyAndMoving, rentDeduction, tenantCondo,
       tenantOutflow, tenantInvested: tenantStep.invested, tenantPortfolio: tenant.units * price, ownerEtfTax: ownerStep.tax, tenantEtfTax: tenantStep.tax,
       capitalGainTax, ownerWealth, tenantWealth, advantage: ownerWealth - tenantWealth,
@@ -373,12 +423,17 @@ export function calculateBuyVsRent(input: BuyRentParams, options: BuyRentOptions
     if (!p.abitazione_principale) warnings.push('br_not_main_residence');
     if (years.some(y => y.capitalGainTax > 0)) warnings.push('br_capital_gain');
     if (p.ristrutturazione > RULES.renovationCap) warnings.push('br_renovation_cap');
-    if (p.abitazione_principale && (loan > 0 || p.ristrutturazione > 0)) warnings.push('br_deductions_capacity');
+    if (p.ristrutturazione > 0) {
+      if (p.anno_lavori === 2027 && renovationRate === statutoryRate) warnings.push('br_renovation_2027');
+      if (!p.detrazione_lavori_auto && renovationRate > statutoryRate) warnings.push('br_renovation_rate');
+    }
+    if (!limited && ((p.abitazione_principale && loan > 0) || (p.ristrutturazione > 0 && renovationRate > 0))) warnings.push('br_deductions_capacity');
+    if (years.some(y => y.lostDeductions > 0.005)) warnings.push('br_deductions_limited');
   } else if (p.detrazione_ristrutturazione_perc > 0 && p.ristrutturazione > 0) {
     warnings.push('br_de_renovation');
     if (p.ristrutturazione > RULES.germanRenovationCap) warnings.push('br_de_renovation_cap');
   }
-  return { modelVersion: BUY_RENT_MODEL_VERSION, country: p.country, warnings, loan, monthlyPayment: payment,
+  return { modelVersion: BUY_RENT_MODEL_VERSION, country: p.country, warnings, renovationRate, loan, monthlyPayment: payment,
     upfront: { registration, vat, mortgageAndCadastral, stampAndMortgageFee, mortgageSubstituteTax, transferTax, taxes,
       notary: p.notaio_acquisto, agency, mortgageCosts, accessory, accessoryPercent: accessory / p.prezzo_acquisto * 100 },
     ownerInitial, tenantDeposit, tenantInitialInvestment, fiscalCost, years, final: years[years.length - 1], breakEvenYear };

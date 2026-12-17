@@ -15,6 +15,8 @@ interface CommonProfile {
 }
 /** Tipo prevalente dell'altro reddito, per stimare le detrazioni da lavoro che il canone riduce. */
 export type ItalyIncomeType = 'none' | 'employee' | 'pension' | 'self_employed';
+/** Tassazione della plusvalenza: sostitutiva del 26% chiesta al notaio, IRPEF con addizionali, o la minore delle due. */
+export type ItalyGainMethod = 'substitute' | 'ordinary' | 'best';
 export interface ItalyProfile extends CommonProfile {
   country: 'italy';
   regime: 'cedolare21' | 'cedolare10' | 'ordinary' | 'custom';
@@ -36,6 +38,20 @@ export interface ItalyProfile extends CommonProfile {
   purchaseTaxMode: 'manual' | 'second_home_private';
   priceValueEligible: boolean;
   manualPurchaseTax: number;
+  /** 'auto': l'imposta stimata sulla plusvalenza entra nei risultati; 'manual': vale exitTaxAmount. */
+  exitTaxMode: 'auto' | 'manual';
+  capitalGainMethod: ItalyGainMethod;
+  /** Anni interi di possesso già trascorsi all'inizio della simulazione. */
+  yearsAlreadyOwned: number;
+  /** Prezzo, imposte e costi dell'acquisto originario; con zero si usano i costi dello scenario. Conta solo se già posseduto. */
+  originalTaxCost: number;
+  /** Immobile ereditato, o abitazione principale per la maggior parte del periodo: plusvalenza esente. */
+  capitalGainExempt: boolean;
+  /** Lavori Superbonus: plusvalenza tassabile fino a 10 anni dalla loro conclusione (art. 67 c. 1 lett. b-bis TUIR). */
+  superbonus: boolean;
+  superbonusYearsElapsed: number;
+  /** Spese al 110% con cessione del credito o sconto in fattura: contano solo al 50%, dopo 5 anni dalla fine dei lavori. */
+  superbonusTransferredCosts: number;
 }
 export interface GermanyProfile extends CommonProfile {
   country: 'germany';
@@ -68,7 +84,9 @@ export function defaultTaxProfile(country: Exclude<Section, 'generic'>): TaxProf
     vacantSameMunicipality: 'unknown', renegotiateRent: false,
     cadastralRent: 800, imuRatePermille: 10.6, imuVacantRatePermille: 10.6, imuConcordatoReduction: false,
     ordinaryConcordatoReduction: false, leaseDutiesMode: 'auto', annualLeaseDuties: 0,
-    purchaseTaxMode: 'manual', priceValueEligible: false, manualPurchaseTax: 0 }
+    purchaseTaxMode: 'manual', priceValueEligible: false, manualPurchaseTax: 0,
+    exitTaxMode: 'auto', capitalGainMethod: 'best', yearsAlreadyOwned: 0, originalTaxCost: 0, capitalGainExempt: false,
+    superbonus: false, superbonusYearsElapsed: 0, superbonusTransferredCosts: 0 }
     : { ...common, country, otherTaxableIncome: 40000, jointAssessment: false, churchTaxPercent: 0,
       applySoli: true, allowLossOffset: true, deductibleOperatingAnnual: 0, deductibleInterestAnnual: 0,
       buildingTaxBasis: 0, alreadyDepreciated: 0, afaRatePercent: 2, grundsteuerAnnual: 0, transferTaxPercent: 3.5,
@@ -108,6 +126,15 @@ export const fiscalIssues = (value: unknown): FiscalIssue[] => {
     if (p.renegotiateRent !== undefined) bool('renegotiateRent');
     if (p.otherIncomeType !== undefined) choice('otherIncomeType', ['none', 'employee', 'pension', 'self_employed']);
     if (p.imuVacantRatePermille !== undefined) number('imuVacantRatePermille', 0, 30);
+    // Assenti nei profili creati prima del modello 3.4.0: vedi LEGACY_DEFAULTS.
+    if (p.exitTaxMode !== undefined) choice('exitTaxMode', ['auto', 'manual']);
+    if (p.capitalGainMethod !== undefined) choice('capitalGainMethod', ['substitute', 'ordinary', 'best']);
+    for (const f of ['capitalGainExempt', 'superbonus']) if (p[f] !== undefined) bool(f);
+    for (const f of ['originalTaxCost', 'superbonusTransferredCosts']) if (p[f] !== undefined) number(f);
+    for (const f of ['yearsAlreadyOwned', 'superbonusYearsElapsed']) if (p[f] !== undefined) {
+      number(f, 0, 100);
+      if (typeof p[f] === 'number' && Number.isFinite(p[f]) && !Number.isInteger(p[f])) issues.push({ field: f, code: 'range' });
+    }
     for (const f of ['reducedRateEligible', 'imuConcordatoReduction', 'ordinaryConcordatoReduction', 'priceValueEligible']) bool(f);
     for (const f of ['otherTaxableIncome', 'cadastralRent', 'annualLeaseDuties', 'manualPurchaseTax']) number(f);
     number('customTaxPercent', 0, 100); number('localSurtaxPercent', 0, 20); number('imuRatePermille', 0, 30);
@@ -126,7 +153,9 @@ export const fiscalIssues = (value: unknown): FiscalIssue[] => {
 };
 /** Valori per campi introdotti dopo la creazione dell'archivio: conservano il comportamento precedente. */
 const LEGACY_DEFAULTS: Record<string, unknown> = { leaseDutiesMode: 'manual', vacantSameMunicipality: 'unknown', renegotiateRent: false, otherIncomeType: 'none',
-  autoDeductGrundsteuer: false, afaIncludesAcquisitionCosts: false };
+  autoDeductGrundsteuer: false, afaIncludesAcquisitionCosts: false,
+  exitTaxMode: 'manual', capitalGainMethod: 'substitute', yearsAlreadyOwned: 0, originalTaxCost: 0, capitalGainExempt: false,
+  superbonus: false, superbonusYearsElapsed: 0, superbonusTransferredCosts: 0 };
 export function parseTaxProfile(value: unknown): TaxProfile {
   const issues = fiscalIssues(value);
   if (issues.length) throw new Error(`INVALID_TAX_PROFILE:${issues.map(i => i.field).join(',')}`);
@@ -182,6 +211,52 @@ export function italyPersonalTax2026(type: ItalyIncomeType, otherIncome: number,
   const complessivo = otherIncome + addedTaxable + addedSubstitute;
   const net = Math.max(0, italyIrpef2026(otherIncome + addedTaxable) - italyWorkDeduction2026(type, complessivo));
   return net - (type === 'employee' ? italyEmployeeExemptSum2026(otherIncome, complessivo) + italyIntegrativeTreatment2026(otherIncome, complessivo) : 0);
+}
+/** Imposta netta che le detrazioni per oneri possono ancora ridurre: IRPEF lorda meno la detrazione da lavoro o pensione. */
+export const italyDeductionCapacity2026 = (type: ItalyIncomeType, income: number): number =>
+  Math.max(0, italyIrpef2026(income) - italyWorkDeduction2026(type, income));
+/** Spese detraibili massime con reddito complessivo oltre 75.000 EUR (art. 16-ter TUIR, circolare 6/E del 2025):
+ * 14.000 EUR, o 8.000 oltre i 100.000, per un coefficiente che cresce con i figli a carico. Senza limite fino a 75.000. */
+export function italyDeductibleExpenseCap2026(income: number, children: number): number {
+  if (income <= 75000) return Infinity;
+  return (income <= 100000 ? 14000 : 8000) * ([0.5, 0.7, 0.85][children] ?? 1);
+}
+
+/** «Acquistati da non più di cinque anni» (art. 67 TUIR): tassabile anche a 5 anni esatti, e a 10 dalla fine dei lavori Superbonus. */
+export const ITALY_CAPITAL_GAIN_YEARS = 5, ITALY_CAPITAL_GAIN_RATE = 0.26;
+export const ITALY_SUPERBONUS_GAIN_YEARS = 10, ITALY_SUPERBONUS_COST_YEARS = 5;
+export interface ItalyCapitalGain {
+  gain: number; taxBasis: number;
+  substituteTax: number; ordinaryTax: number;
+  /** Regime applicato: con 'best' è quello meno costoso. */
+  applied: 'substitute' | 'ordinary'; tax: number;
+}
+/** Plusvalenza sulla vendita di un immobile (artt. 67 e 68 TUIR, circolare 13/E del 2024). Null se non è tassabile:
+ * oltre 5 anni dall'acquisto e, con Superbonus, oltre 10 dalla fine dei lavori, oppure in presenza di un'esenzione. */
+export function italyCapitalGain2026(profile: ItalyProfile, input: {
+  years: number; netSalePrice: number; inflation: number;
+  /** Costi dello scenario: acquisto con imposte e oneri, e lavori. */
+  purchasePrice: number; purchaseCosts: number; renovation: number;
+  lastYear: Pick<FiscalYear, 'taxableRentalIncome' | 'vacantTaxableIncome'>;
+}): ItalyCapitalGain | null {
+  const owned = profile.yearsAlreadyOwned + input.years, sinceWorks = profile.superbonusYearsElapsed + input.years;
+  const recentPurchase = owned <= ITALY_CAPITAL_GAIN_YEARS, recentWorks = profile.superbonus && sinceWorks <= ITALY_SUPERBONUS_GAIN_YEARS;
+  if (profile.capitalGainExempt || !(recentPurchase || recentWorks)) return null;
+  const original = profile.yearsAlreadyOwned > 0 && profile.originalTaxCost > 0;
+  const purchase = original ? profile.originalTaxCost : input.purchasePrice;
+  // Lett. b-bis: oltre 5 anni dall'acquisto il costo è rivalutato con l'indice ISTAT, qui con l'inflazione dello scenario.
+  const revalued = recentPurchase ? purchase : purchase * Math.max(1, input.inflation ** owned);
+  const recognisedWorks = recentWorks && sinceWorks > ITALY_SUPERBONUS_COST_YEARS ? profile.superbonusTransferredCosts * 0.5 : 0;
+  const taxBasis = revalued + (original ? 0 : input.purchaseCosts) + input.renovation + recognisedWorks;
+  const gain = Math.max(0, input.netSalePrice - taxBasis);
+  const ordinary = profile.regime === 'ordinary';
+  const irpefIncome = input.lastYear.vacantTaxableIncome + (ordinary ? input.lastYear.taxableRentalIncome : 0);
+  const substituteIncome = ordinary ? 0 : input.lastYear.taxableRentalIncome;
+  const personalTax = (added: number) => italyPersonalTax2026(profile.otherIncomeType, profile.otherTaxableIncome, irpefIncome + added, substituteIncome);
+  const substituteTax = gain * ITALY_CAPITAL_GAIN_RATE;
+  const ordinaryTax = personalTax(gain) - personalTax(0) + gain * profile.localSurtaxPercent / 100;
+  const applied = profile.capitalGainMethod === 'best' ? (ordinaryTax < substituteTax ? 'ordinary' : 'substitute') : profile.capitalGainMethod;
+  return { gain, taxBasis, substituteTax, ordinaryTax, applied, tax: applied === 'ordinary' ? ordinaryTax : substituteTax };
 }
 /** Quota del locatore (50%) dell'imposta di registro annua sulla locazione abitativa:
  * 2% del canone; base al 70% per canone concordato in comuni ad alta tensione abitativa
@@ -327,6 +402,7 @@ export const FISCAL_SOURCES = {
     { title: 'Agenzia delle Entrate · Cedolare e rendita catastale', url: 'https://def.finanze.it/DocTribFrontend/getPrassiDetail.do?id=%7B228FB61E-DAC6-4403-A1AF-98840C064364%7D' },
     { title: 'MEF · TUIR art. 11 (2026)', url: 'https://def.finanze.it/DocTribFrontend/getArticoloDetailFromResultList.do?codiceOrdinamento=0000000000000110000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000&id=%7BD5368F6F-A959-4AF5-A60F-8CB8BD99E176%7D&idAttoNormativo=%7B31D694E8-4398-4030-873B-FEAF5A6647F9%7D' },
     { title: 'Agenzia delle Entrate · Acquisto della casa', url: 'https://www1.agenziaentrate.gov.it/web_app_entrate/guida_acquisto_casa.html' },
+    { title: 'Agenzia delle Entrate · Plusvalenze e Superbonus, circolare 13/E del 2024', url: 'https://dirittobancario.it/wp-content/uploads/2024/06/Circolare-AE-13-giugno-2024-n.-13.pdf' },
     { title: 'Comune di Venezia · Base imponibile IMU', url: 'https://www.comune.venezia.it/it/node/28631' },
     { title: 'Comune di Milano · IMU canone concordato', url: 'https://servizicrm.comune.milano.it/centro-supporto/KA-01874/IMU-calcolo-abitazione-locata-con-canone-concordato' },
   ],

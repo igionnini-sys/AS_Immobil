@@ -17,7 +17,7 @@ const STEP_FIELDS: Partial<Record<StepId, NumericField[]>> = {
   property: ['valore_immobile', 'costo_acquisto', 'costo_ristrutturazione', 'commissione_iniziale'],
   rent: ['affitto_lordo', 'periodo_sfitto_perc', 'adeguamento_affitto_anni'],
   costs: ['costi_gestione_euro', 'costi_assicurazione_euro', 'manutenzione_straordinaria_perc', 'tassazione_affitti_perc', 'tassa_catastale_perc'],
-  mortgage: ['rata_mutuo_mensile', 'anni_restanti_mutuo', 'debito_residuo_mutuo'],
+  mortgage: ['rata_mutuo_mensile', 'anni_restanti_mutuo', 'debito_residuo_mutuo', 'costi_iniziali_mutuo'],
   horizon: ['anni_investimento', 'rivalutazione_annua', 'inflazione_perc', 'commissione_finale'],
 };
 /** Le aliquote generiche sono sostituite dal profilo fiscale del Paese. */
@@ -27,7 +27,8 @@ const HELP: Partial<Record<NumericField, string>> = {
   commissione_iniziale: 'initial_commission_help', affitto_lordo: 'wizard_help_rent', periodo_sfitto_perc: 'wizard_help_vacancy',
   adeguamento_affitto_anni: 'rent_adjustment_years_help', costi_gestione_euro: 'annual_costs_help', costi_assicurazione_euro: 'insurance_help',
   manutenzione_straordinaria_perc: 'wizard_help_maintenance', tassazione_affitti_perc: 'wizard_help_rent_tax', tassa_catastale_perc: 'property_tax_help',
-  rata_mutuo_mensile: 'wizard_help_mortgage_payment', anni_restanti_mutuo: 'wizard_help_mortgage_years', debito_residuo_mutuo: 'mortgage_debt_help', anni_investimento: 'wizard_help_years',
+  rata_mutuo_mensile: 'wizard_help_mortgage_payment', anni_restanti_mutuo: 'wizard_help_mortgage_years', debito_residuo_mutuo: 'mortgage_debt_help',
+  costi_iniziali_mutuo: 'mortgage_upfront_help', anni_investimento: 'wizard_help_years',
   rivalutazione_annua: 'wizard_help_appreciation', inflazione_perc: 'wizard_help_inflation', commissione_finale: 'final_commission_help',
 };
 const YEAR_FIELDS: NumericField[] = ['anni_investimento', 'anni_restanti_mutuo', 'adeguamento_affitto_anni'];
@@ -79,7 +80,7 @@ export function Wizard({ language, initialSection, canSaveScenario, onFinish, on
   };
   const chooseMortgage = (yes: boolean) => {
     setHasMortgage(yes); setBlocked(null);
-    if (!yes) setParams(p => ({ ...p, rata_mutuo_mensile: 0, anni_restanti_mutuo: 0, debito_residuo_mutuo: 0 }));
+    if (!yes) setParams(p => ({ ...p, rata_mutuo_mensile: 0, anni_restanti_mutuo: 0, debito_residuo_mutuo: 0, costi_iniziali_mutuo: 0 }));
   };
   /** Motivo che impedisce di lasciare il passo, oppure null. */
   const stepProblem = (id: StepId): string | null => {
@@ -120,7 +121,8 @@ export function Wizard({ language, initialSection, canSaveScenario, onFinish, on
     if (id === 'tax' && params.taxProfile) {
       const p = params.taxProfile;
       return p.country === 'italy'
-        ? [[t('regime'), t(p.regime)], [t('otherTaxableIncome'), money(p.otherTaxableIncome)], [t('otherIncomeType'), t(`incomeType_${p.otherIncomeType}`)], [t('cadastralRent'), money(p.cadastralRent)]]
+        ? [[t('regime'), t(p.regime)], [t('otherTaxableIncome'), money(p.otherTaxableIncome)], [t('otherIncomeType'), t(`incomeType_${p.otherIncomeType}`)], [t('cadastralRent'), money(p.cadastralRent)],
+          [t('exitTaxMode'), p.exitTaxMode === 'auto' ? t('exitTaxAuto') : money(p.exitTaxAmount)]]
         : [[t('otherTaxableIncome'), money(p.otherTaxableIncome)], [t('buildingTaxBasis'), money(p.buildingTaxBasis)], [t('afaRatePercent'), percentage(p.afaRatePercent, language)], [t('transferTaxPercent'), percentage(p.transferTaxPercent, language)]];
     }
     const rows: [string, string][] = visibleFields(id).map(f => [t(fieldLabels[f]), formatValue(f)]);

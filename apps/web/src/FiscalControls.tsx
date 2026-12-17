@@ -6,8 +6,8 @@ export function FiscalControls({ profile, language, onChange }: { profile: TaxPr
   const data = profile as unknown as Record<string, unknown>;
   const update = (field: string, value: unknown) => onChange({ ...profile, [field]: value } as TaxProfile);
   const error = (field: string) => issues.some(i => i.field === field);
-  const numeric = (field: string, max = 1e12, help?: string) => <label className="field" key={field}>
-    <span>{t(field)}</span><input type="number" name={`tax.${field}`} inputMode="decimal" min={0} max={max} step="any"
+  const numeric = (field: string, max = 1e12, help?: string, step: number | 'any' = 'any') => <label className="field" key={field}>
+    <span>{t(field)}</span><input type="number" name={`tax.${field}`} inputMode="decimal" min={0} max={max} step={step}
       value={Number.isFinite(data[field]) ? data[field] as number : ''} aria-invalid={error(field)}
       onChange={e => update(field, e.target.value === '' ? NaN : Number(e.target.value))} />
     {help && <small>{t(help)}</small>}{error(field) && <small className="field-error">{t('fiscalRequired')}</small>}
@@ -52,7 +52,23 @@ export function FiscalControls({ profile, language, onChange }: { profile: TaxPr
         {[0, 8, 9].map(rate => <option key={rate} value={rate}>{rate}%</option>)}
       </select></label>{check('applySoli')}{check('allowLossOffset')}
     </>}
-    {numeric('additionalAcquisitionCosts', 1e12, 'acquisitionHelp')}{numeric('exitTaxAmount', 1e12, 'exitHelp')}
+    {numeric('additionalAcquisitionCosts', 1e12, 'acquisitionHelp')}
+    {profile.country === 'italy' && <>
+      <label className="field"><span>{t('exitTaxMode')}</span><select name="tax.exitTaxMode" value={profile.exitTaxMode} onChange={e => update('exitTaxMode', e.target.value)}>
+        <option value="auto">{t('exitTaxAuto')}</option><option value="manual">{t('exitTaxManual')}</option>
+      </select><small>{t('exitTaxModeHelp')}</small></label>
+      {check('capitalGainExempt')}
+      {!profile.capitalGainExempt && <>
+        <label className="field"><span>{t('capitalGainMethod')}</span><select name="tax.capitalGainMethod" value={profile.capitalGainMethod} onChange={e => update('capitalGainMethod', e.target.value)}>
+          {(['best', 'substitute', 'ordinary'] as const).map(key => <option key={key} value={key}>{t(`gainMethod_${key}`)}</option>)}
+        </select><small>{t('capitalGainMethodHelp')}</small></label>
+        {numeric('yearsAlreadyOwned', 100, 'yearsAlreadyOwnedHelp', 1)}
+        {profile.yearsAlreadyOwned > 0 && numeric('originalTaxCost', 1e12, 'originalTaxCostHelp')}
+        {check('superbonus')}
+        {profile.superbonus && <>{numeric('superbonusYearsElapsed', 100, 'superbonusYearsElapsedHelp', 1)}{numeric('superbonusTransferredCosts', 1e12, 'superbonusTransferredCostsHelp')}</>}
+      </>}
+    </>}
+    {(profile.country === 'germany' || profile.exitTaxMode === 'manual') && numeric('exitTaxAmount', 1e12, 'exitHelp')}
     <details className="custom-flows"><summary>{t('customFlows')} ({profile.customFlows.length}/30)</summary>
       <p className="small muted">{t('flowHelp')}</p>
       {profile.customFlows.map(flow => <div className="flow-row" key={flow.id}>

@@ -2,7 +2,7 @@
 
 Calcolatore di investimenti immobiliari offline, convertito da Python/Streamlit a Node.js e TypeScript. Interfaccia React condivisa, Electron per Windows/Linux e Capacitor per Android.
 
-Sono implementati i 19 parametri originali, simulazione annuale, rivalutazione, inflazione, costi, mutuo, commissioni, CAGR, TIR, ROI e ROE, italiano/inglese, salvataggio automatico della bozza, scenari con nome, backup e import/export JSON. La versione desktop è `0.2.1`, con modello `3.3.0`; l'ultima build Android è `0.2.0`.
+Sono implementati i 19 parametri originali, simulazione annuale, rivalutazione, inflazione, costi, mutuo, commissioni, CAGR, TIR, ROI e ROE, italiano/inglese, salvataggio automatico della bozza, scenari con nome, backup e import/export JSON. La versione desktop è `0.2.1`, con modello `3.5.0`; l'ultima build Android è `0.2.0`.
 
 ## Procedura guidata
 
@@ -12,7 +12,7 @@ All'avvio una procedura guidata chiede, un passo alla volta, tipo di simulazione
 
 Tre sezioni indipendenti: **Generale**, **Italia**, **Germania**. I profili nazionali coprono privati residenti nel Paese dell'immobile e locazioni residenziali a lungo termine; bozze e scenari restano separati.
 
-- Italia: cedolare 21%/10% con conferma dei requisiti (senza ISTAT, canone riallineato al rinnovo), IRPEF incrementale 2026, addizionali stimate, IMU catastale, registro automatico in regime ordinario, riduzioni per canone concordato, acquisto seconda casa da privato oppure imposte manuali, stima della plusvalenza per vendite entro 5 anni.
+- Italia: cedolare 21%/10% con conferma dei requisiti (senza ISTAT, canone riallineato al rinnovo), IRPEF incrementale 2026, addizionali stimate, IMU catastale, registro automatico in regime ordinario, riduzioni per canone concordato, acquisto seconda casa da privato oppure imposte manuali, imposta sulla plusvalenza (26% o IRPEF) calcolata e inclusa nei risultati, con anni di possesso già trascorsi e regole Superbonus.
 - Germania: Einkommensteuer 2026 e splitting, costi/interessi deducibili, AfA residua, Soli, Kirchensteuer, Grundsteuer da avviso e Grunderwerbsteuer con aliquota del Land inserita.
 - Entrambe: costi e ricavi annui personalizzati, indicizzazione, costi iniziali extra e imposte di vendita manuali; dettaglio di imponibile, deduzioni e imposte annuali.
 
@@ -20,10 +20,10 @@ Tre sezioni indipendenti: **Generale**, **Italia**, **Germania**. I profili nazi
 
 Area separata dall'investimento in affitto, con due sezioni, **Italia** e **Germania**, ciascuna con bozza, scenari, export e percorso nella procedura guidata propri. Confronta l'acquisto della casa in cui vivere, con o senza mutuo, con l'affitto di una casa equivalente investendo la differenza in un ETF, e mostra il patrimonio di entrambi anno per anno, l'anno di pareggio e un grafico.
 
-- Italia: imposte d'acquisto 2026 (prima casa, prezzo-valore, IVA), detrazione degli interessi e dei lavori, IMU, cedolare del locatore, detrazione dell'inquilino, ETF con bollo e 26%.
+- Italia: imposte d'acquisto 2026 (prima casa, prezzo-valore, IVA), detrazione degli interessi e dei lavori entro l'IRPEF dovuta e con la percentuale dell'anno di pagamento, IMU, cedolare del locatore, detrazione dell'inquilino, ETF con bollo e 26%.
 - Germania: Grunderwerbsteuer del Land, notaio e Grundbuch, quota acquirente dell'agenzia, riduzione §35c per lavori energetici, Nebenkosten pagate anche dall'inquilino, Bestellerprinzip, ETF con Vorabpauschale, Teilfreistellung e Sparerpauschbetrag. Il modello deriva dal foglio `Comprare_vs_Affittare.xlsx`, con alcune correzioni descritte in [docs/FISCALITA.md](docs/FISCALITA.md#comprare-o-affittare).
 
-Le aliquote generiche su canoni/valore immobiliare vengono sostituite dal profilo nazionale, senza doppia tassazione. Le regole 2026 restano costanti nella proiezione. Le imposte di vendita non sono calcolate automaticamente: zero significa nessuna imposta di vendita aggiunta. Le stime non includono tutte le variabili di una dichiarazione fiscale; leggere [fonti, formule e limiti](docs/FISCALITA.md).
+Le aliquote generiche su canoni/valore immobiliare vengono sostituite dal profilo nazionale, senza doppia tassazione. Le regole 2026 restano costanti nella proiezione. In Italia l'imposta di vendita è calcolata automaticamente nei nuovi scenari, oppure inserita a mano; in Germania è mostrata una stima e vale l'importo manuale, dove zero significa nessuna imposta aggiunta. Le stime non includono tutte le variabili di una dichiarazione fiscale; leggere [fonti, formule e limiti](docs/FISCALITA.md).
 
 ## Avvio
 

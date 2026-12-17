@@ -15,7 +15,7 @@ export const fieldLabels: Record<NumericField, string> = {
   costi_assicurazione_euro: 'insurance_costs', costi_gestione_euro: 'annual_fixed_costs',
   manutenzione_straordinaria_perc: 'extraordinary_maintenance', tassazione_affitti_perc: 'rent_taxation',
   tassa_catastale_perc: 'property_tax', rata_mutuo_mensile: 'monthly_mortgage', anni_restanti_mutuo: 'remaining_mortgage_years',
-  debito_residuo_mutuo: 'mortgage_debt',
+  debito_residuo_mutuo: 'mortgage_debt', costi_iniziali_mutuo: 'mortgage_upfront',
   periodo_sfitto_perc: 'vacancy_period', inflazione_perc: 'annual_inflation', adeguamento_affitto_anni: 'rent_adjustment_years',
 };
 
