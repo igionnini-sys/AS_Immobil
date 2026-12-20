@@ -4,6 +4,7 @@
  * Modello derivato dal foglio Comprare_vs_Affittare.xlsx, con regole 2026 per Italia e Germania: fonti e limiti in docs/FISCALITA.md.
  */
 import { italyDeductibleExpenseCap2026, italyDeductionCapacity2026, type ItalyIncomeType } from './fiscal';
+import { monthlyMortgagePayment } from './mortgage';
 
 export const BUY_RENT_MODEL_VERSION = '1.2.0';
 export type BuyRentCountry = 'italy' | 'germany';
@@ -292,16 +293,12 @@ class EtfAccount {
   }
 }
 
-/** Rata mensile costante, come PMT di Excel. */
-function monthlyPayment(loan: number, annualRate: number, years: number): number {
-  if (loan === 0) return 0;
-  const r = annualRate / 12, n = years * 12;
-  return r === 0 ? loan / n : loan * r / (1 - (1 + r) ** -n);
-}
 /** Debito residuo dopo k rate mensili. */
 function balance(loan: number, annualRate: number, payment: number, k: number): number {
   const r = annualRate / 12;
-  return r === 0 ? loan - payment * k : loan * (1 + r) ** k - payment * ((1 + r) ** k - 1) / r;
+  if (r === 0) return loan - payment * k;
+  const growth = Math.expm1(k * Math.log1p(r));
+  return loan * (1 + growth) - payment * (growth / r);
 }
 
 export function calculateBuyVsRent(input: BuyRentParams, options: BuyRentOptions = {}): BuyRentResult {
@@ -310,7 +307,7 @@ export function calculateBuyVsRent(input: BuyRentParams, options: BuyRentOptions
   const inflation = 1 + pct(p.inflazione_perc);
   const rate = pct(p.tasso_mutuo_perc), mortgageYears = p.durata_mutuo_anni;
   const loan = p.prezzo_acquisto * pct(p.quota_finanziata_perc);
-  const payment = monthlyPayment(loan, rate, mortgageYears);
+  const payment = monthlyMortgagePayment(loan, rate, mortgageYears);
   // In Germania il confronto riguarda la casa abitata dal proprietario: nessuna Spekulationssteuer alla vendita (§23 EStG).
   const mainResidence = italy ? p.abitazione_principale : true;
 

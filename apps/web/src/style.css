@@ -62,6 +62,17 @@ main{max-width:1480px;padding:0 5%;margin:auto}.hero{display:flex;align-items:ce
 .portfolio-gap.behind strong{color:#8d4a34}
 @media(max-width:740px){.portfolio-fields{grid-template-columns:1fr 1fr}.portfolio-gap{align-items:flex-start;flex-direction:column;gap:6px}}
 .mode-bar .secondary{width:auto}
+.mortgage-calculator{margin:0 22px 22px;padding:16px;border:1px solid #d7e1c4;border-radius:10px;background:#f5f8ee;display:grid;gap:12px}
+.mortgage-calculator h3{color:#183f2f;font-size:15px}
+.mortgage-calculator-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.mortgage-calculator-fields .field:first-child{grid-column:1/-1}
+.mortgage-calculator-fields .field{margin:0}
+.mortgage-quote{display:grid;gap:12px;padding:12px 0;border-top:1px solid #dbe2d1}
+.mortgage-quote>.stat strong{font-size:27px;color:#204f38}
+.mortgage-totals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.mortgage-totals .stat strong{font-size:15px}
+.wizard-body .mortgage-calculator{margin:0}
+@media(min-width:741px){.wizard-body .mortgage-calculator-fields{grid-template-columns:repeat(3,minmax(0,1fr))}.wizard-body .mortgage-calculator-fields .field:first-child{grid-column:auto}}
 @media(max-width:740px){.wizard-main{padding-top:20px}.wizard-progress{padding:0 16px 14px}.wizard-body,.wizard-nav{padding:18px 16px}.wizard-body .fields{grid-template-columns:minmax(0,1fr)}.wizard-nav .secondary{min-width:0}}
 
 /* Comprare o affittare */

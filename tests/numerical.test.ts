@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { calculateInvestment, calculateIrr, comparePortfolio, DEFAULT_PARAMS, defaultTaxProfile, externalContributions, mortgageBalance, mortgagePlan, npv, parseParams, validateParams, type InvestmentParams } from '@immobil/core';
+import { calculateInvestment, calculateIrr, comparePortfolio, DEFAULT_PARAMS, defaultTaxProfile, externalContributions, monthlyMortgagePayment, mortgageBalance, mortgagePlan, npv, parseParams, validateParams, type InvestmentParams } from '@immobil/core';
 
 interface LegacyCase { id: string; params: Record<string, number | string>; status: string; legacyResult?: Record<string, unknown> }
 const baseline = JSON.parse(readFileSync(new URL('../docs/migrazione/baseline.json', import.meta.url), 'utf8')) as { cases: LegacyCase[] };
@@ -77,6 +77,18 @@ describe('Mutuo con debito residuo', () => {
   const monthly = 0.04 / 12, months = 240;
   const payment = 160000 * monthly / (1 - (1 + monthly) ** -months);
   const leveraged = { ...DEFAULT_PARAMS, rata_mutuo_mensile: payment, anni_restanti_mutuo: 20, debito_residuo_mutuo: 160000 };
+  it('calcola la rata a tasso fisso e ricostruisce lo stesso tasso nel piano di ammortamento', () => {
+    expect(monthlyMortgagePayment(160000, 0.04, 20)).toBeCloseTo(payment, 8);
+    expect(monthlyMortgagePayment(120000, 0, 10)).toBe(1000);
+    expect(monthlyMortgagePayment(0, 0.04, 20)).toBe(0);
+    for (const rate of [0, 1e-10, 0.035]) {
+      const calculated = monthlyMortgagePayment(150000, rate, 25);
+      const plan = mortgagePlan(150000, calculated, 25)!;
+      expect(plan.monthlyRate * 12).toBeCloseTo(rate, 12);
+      expect(mortgageBalance(plan, 300)).toBe(0);
+      expect(mortgageBalance(plan, 150)).toBeGreaterThan(0);
+    }
+  });
   it('ricava il tasso implicito e il debito residuo dal piano di ammortamento', () => {
     const plan = mortgagePlan(160000, payment, 20)!;
     expect(plan.monthlyRate * 12).toBeCloseTo(0.04, 10);

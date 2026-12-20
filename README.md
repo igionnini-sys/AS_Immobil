@@ -8,6 +8,10 @@ Sono implementati i 19 parametri originali, simulazione annuale, rivalutazione, 
 
 All'avvio una procedura guidata chiede, un passo alla volta, tipo di simulazione, immobile, affitto, costi, mutuo, durata e, per Italia e Germania, il profilo fiscale. Ogni passo controlla i dati prima di proseguire e il riepilogo permette di correggerli. Al termine si apre l'interfaccia completa con i risultati già calcolati e, se richiesto, lo scenario salvato. Il pulsante «Modalità esperto» porta subito all'interfaccia completa: conserva i dati inseriti nella procedura, oppure la bozza esistente se non è stato modificato nulla. Dall'interfaccia completa si avvia una nuova procedura o si disattiva quella all'avvio; la preferenza resta nell'archivio.
 
+## Calcolo rata mutuo
+
+Nella sezione «Mutuo e calcolo rata» della modalità esperto e nel passo Mutuo della procedura guidata si possono inserire importo finanziato, durata in anni e TAN per ottenere la rata mensile costante, gli interessi totali e il totale da rimborsare. «Usa nella simulazione» riporta rata, durata e debito nei parametri dell'investimento. Le spese accessorie si inseriscono nei campi dedicati.
+
 ## Italia e Germania
 
 Tre sezioni indipendenti: **Generale**, **Italia**, **Germania**. I profili nazionali coprono privati residenti nel Paese dell'immobile e locazioni residenziali a lungo termine; bozze e scenari restano separati.
@@ -100,7 +104,7 @@ Per aprire Android Studio: `npm run open --workspace @immobil/mobile`. Java e SD
 
 Consultare [progressi](docs/migrazione/PROGRESSI.md), [stato strutturato](docs/migrazione/stato.json) e [verifiche](docs/migrazione/VERIFICHE.md) per distinguere ciò che è implementato, compilato e provato sulle singole piattaforme. La pipeline manuale `.github/workflows/build.yml` prepara build Windows/Linux/Android una volta inserito il progetto in un repository GitHub; non è stata eseguita in questa sessione.
 
-Il motore mantiene il mutuo semplificato: non calcola ammortamento o debito residuo; il ROE con mutuo è una stima. Le differenze numeriche rispetto a Python sono descritte nelle verifiche. L'app è una simulazione educativa e non costituisce consulenza finanziaria.
+Il motore ricostruisce il piano di ammortamento a rata costante quando sono indicati rata, durata e debito iniziale. Il ROE con mutuo è una stima. Le differenze numeriche rispetto a Python sono descritte nelle verifiche. L'app è una simulazione educativa e non costituisce consulenza finanziaria.
 
 ## Riferimento Python
 

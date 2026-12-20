@@ -3,6 +3,7 @@ import { BUY_RENT_SECTIONS, defaultBuyRent, fiscalIssues, INVESTMENT_SECTIONS, i
 import { currency, percentage, plainText, translator, type Language } from '@immobil/i18n';
 import { BUY_RENT_GROUPS, BuyRentFields, buyRentSummaryRows, visibleBuyRentFields } from './BuyRent';
 import { FiscalControls } from './FiscalControls';
+import { MortgageCalculator } from './MortgageCalculator';
 import { fieldLabels, freshParams, ParameterField } from './parameters';
 
 type BuyRentStep = typeof BUY_RENT_GROUPS[number]['id'];
@@ -160,7 +161,11 @@ export function Wizard({ language, initialSection, canSaveScenario, onFinish, on
           <input type="radio" name="wizard-mortgage" checked={yes === hasMortgage} onChange={() => chooseMortgage(yes)} />
           <span><strong>{t(yes ? 'wizard_mortgage_yes' : 'wizard_mortgage_no')}</strong></span>
         </label>)}
-      </fieldset>{hasMortgage && fields('mortgage')}</>}
+      </fieldset>{hasMortgage && <>
+        <MortgageCalculator key={`${params.debito_residuo_mutuo}:${params.anni_restanti_mutuo}:${params.rata_mutuo_mensile}`} params={params} language={language}
+          onApply={mortgage => { setParams(p => ({ ...p, ...mortgage })); setBlocked(null); }} />
+        {fields('mortgage')}
+      </>}</>}
       {step === 'tax' && params.taxProfile && <FiscalControls profile={params.taxProfile} language={language} onChange={taxProfile => { setParams(p => ({ ...p, taxProfile })); setBlocked(null); }} />}
       {step === 'summary' && <>
         <div className="wizard-summary">{steps.filter(id => id !== 'summary').map(id => <section key={id}>

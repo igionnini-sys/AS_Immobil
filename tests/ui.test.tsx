@@ -28,6 +28,19 @@ const expert = async () => fireEvent.click(await screen.findByRole('button', { n
 const next = () => fireEvent.click(screen.getByRole('button', { name: 'Avanti' }));
 
 describe('Procedura guidata', () => {
+  it('calcola e applica la rata del mutuo durante la procedura', async () => {
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Tipo di simulazione' });
+    next(); next(); next(); next();
+    fireEvent.click(screen.getByRole('radio', { name: 'Sì, pago una rata' }));
+    fireEvent.change(screen.getByRole('spinbutton', { name: /Importo finanziato/ }), { target: { value: '120000' } });
+    fireEvent.change(screen.getByRole('spinbutton', { name: /Durata finanziamento/ }), { target: { value: '10' } });
+    fireEvent.change(screen.getByRole('spinbutton', { name: /Tasso annuo nominale/ }), { target: { value: '0' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Usa nella simulazione' }));
+    expect((screen.getByRole('spinbutton', { name: /Rata Mutuo Mensile/ }) as HTMLInputElement).value).toBe('1000');
+    next();
+    expect(screen.getByRole('heading', { name: 'Durata e mercato' })).toBeTruthy();
+  });
   it('guida l’inserimento italiano, blocca i dati incompleti e apre l’interfaccia completa con i risultati', async () => {
     const user = userEvent.setup(); render(<App />);
     await screen.findByRole('heading', { name: 'Tipo di simulazione' });
@@ -97,6 +110,32 @@ describe('Procedura guidata', () => {
     expect(screen.queryByRole('button', { name: 'Modalità esperto' })).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Nuova procedura guidata' }));
     expect(screen.getByRole('heading', { name: 'Tipo di simulazione' })).toBeTruthy();
+  });
+});
+
+describe('Calcolo rata mutuo', () => {
+  it('mostra la rata, rifiuta durate non valide e salva i dati applicati allo scenario', async () => {
+    render(<App />); await expert();
+    fireEvent.click(screen.getByText('Mutuo e calcolo rata'));
+    const apply = screen.getByRole('button', { name: 'Usa nella simulazione' }) as HTMLButtonElement;
+    expect(apply.disabled).toBe(true);
+    fireEvent.change(screen.getByRole('spinbutton', { name: /Importo finanziato/ }), { target: { value: '150000' } });
+    fireEvent.change(screen.getByRole('spinbutton', { name: /Durata finanziamento/ }), { target: { value: '0' } });
+    fireEvent.change(screen.getByRole('spinbutton', { name: /Tasso annuo nominale/ }), { target: { value: '3.5' } });
+    expect(apply.disabled).toBe(true);
+    fireEvent.change(screen.getByRole('spinbutton', { name: /Durata finanziamento/ }), { target: { value: '25' } });
+    expect(screen.getByText('750,94 €')).toBeTruthy();
+    expect(screen.getByText('75.280,61 €')).toBeTruthy();
+    expect(apply.disabled).toBe(false);
+    fireEvent.click(apply);
+    fireEvent.click(screen.getByRole('button', { name: 'Calcola investimento' }));
+    expect(screen.getByText('Tasso annuo implicito (TAN)')).toBeTruthy();
+    await waitFor(() => {
+      const draft = inv(parseArchive(mocks.files.get('archive')!).draft!.inputs);
+      expect(draft.debito_residuo_mutuo).toBe(150000);
+      expect(draft.anni_restanti_mutuo).toBe(25);
+      expect(draft.rata_mutuo_mensile).toBeCloseTo(750.935355389, 8);
+    });
   });
 });
 

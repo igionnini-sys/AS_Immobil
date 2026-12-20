@@ -7,6 +7,7 @@ import { currency, percentage, plainText, translator } from '@immobil/i18n';
 import { exportFile, pickAndroidFile, repository } from './adapters';
 import { BUY_RENT_GROUPS, BuyRentFields, BuyRentResults } from './BuyRent';
 import { FiscalControls } from './FiscalControls';
+import { MortgageCalculator } from './MortgageCalculator';
 import { freshInputs, ParameterField } from './parameters';
 import { PortfolioCompare } from './PortfolioCompare';
 import { Wizard } from './Wizard';
@@ -14,7 +15,8 @@ import { Wizard } from './Wizard';
 const fieldHelp: Partial<Record<NumericField, string>> = { costo_acquisto: 'purchase_cost_help', costo_ristrutturazione: 'renovation_cost_help', tassa_catastale_perc: 'property_tax_help', debito_residuo_mutuo: 'mortgage_debt_help', costi_iniziali_mutuo: 'mortgage_upfront_help' };
 const groups: { label: string; fields: NumericField[] }[] = [
   { label: 'propertyGroup', fields: ['valore_immobile', 'costo_acquisto', 'costo_ristrutturazione', 'affitto_lordo', 'anni_investimento', 'commissione_iniziale', 'commissione_finale'] },
-  { label: 'costsGroup', fields: ['costi_assicurazione_euro', 'costi_gestione_euro', 'manutenzione_straordinaria_perc', 'tassazione_affitti_perc', 'tassa_catastale_perc', 'rata_mutuo_mensile', 'anni_restanti_mutuo', 'debito_residuo_mutuo', 'costi_iniziali_mutuo'] },
+  { label: 'costsGroup', fields: ['costi_assicurazione_euro', 'costi_gestione_euro', 'manutenzione_straordinaria_perc', 'tassazione_affitti_perc', 'tassa_catastale_perc'] },
+  { label: 'mortgageGroup', fields: ['rata_mutuo_mensile', 'anni_restanti_mutuo', 'debito_residuo_mutuo', 'costi_iniziali_mutuo'] },
   { label: 'economyGroup', fields: ['rivalutazione_annua', 'periodo_sfitto_perc', 'inflazione_perc', 'adeguamento_affitto_anni'] },
 ];
 
@@ -217,8 +219,10 @@ export function App() {
             </details>)}
             {!buyRent && groups.map((group, index) => <details className="field-group" key={group.label} open={index === 0}>
               <summary><span className="group-index">0{index + 1}</span>{t(group.label)}<span className="chevron">⌄</span></summary>
+              {group.label === 'mortgageGroup' && <MortgageCalculator key={`${section}:${params.debito_residuo_mutuo}:${params.anni_restanti_mutuo}:${params.rata_mutuo_mensile}`}
+                params={params} language={lang} onApply={mortgage => setParams(p => ({ ...p, ...mortgage }))} />}
               <div className="fields">{group.fields.filter(key => !params.taxProfile || !['tassazione_affitti_perc', 'tassa_catastale_perc'].includes(key)).map(field)}
-                {index === 2 && <label className="field"><span>{t('rent_adjustment_mode')}</span><select name="tipo_adeguamento" value={params.tipo_adeguamento} onChange={e => setParams(p => ({ ...p, tipo_adeguamento: e.target.value as InvestmentParams['tipo_adeguamento'] }))}>
+                {group.label === 'economyGroup' && <label className="field"><span>{t('rent_adjustment_mode')}</span><select name="tipo_adeguamento" value={params.tipo_adeguamento} onChange={e => setParams(p => ({ ...p, tipo_adeguamento: e.target.value as InvestmentParams['tipo_adeguamento'] }))}>
                   <option value="property_value">{t('property_value_adj')}</option><option value="inflation">{t('inflation_adj')}</option><option value="none">{t('no_adjustment')}</option>
                 </select></label>}
               </div>
