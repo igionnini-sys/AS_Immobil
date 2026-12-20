@@ -173,6 +173,11 @@ describe('Italia: regole 2026 per persona fisica residente', () => {
     expect(gain(1, { capitalGainExempt: true })).toBeNull();
     // Acquisto recente: nessuna rivalutazione ISTAT del costo.
     expect(gain(1, { yearsAlreadyOwned: 2 })!.taxBasis).toBe(105000);
+    // Oltre 5 anni e senza costo originario: rivaluta anche i costi inerenti all'acquisto insieme al prezzo.
+    const noOriginal = italyCapitalGain2026({ ...defaultTaxProfile('italy'), yearsAlreadyOwned: 6, originalTaxCost: 0,
+      superbonus: true, superbonusYearsElapsed: 2, superbonusTransferredCosts: 0 },
+    { years: 1, netSalePrice: 300000, inflation: 1.02, purchasePrice: 100000, purchaseCosts: 10000, renovation: 5000, lastYear: { taxableRentalIncome: 0, vacantTaxableIncome: 0 } })!;
+    expect(noOriginal.taxBasis).toBeCloseTo(110000 * 1.02 ** 7 + 5000, 6);
   });
   it('i profili salvati prima del modello 3.4.0 conservano l’imposta di vendita manuale', () => {
     const legacy: Record<string, unknown> = { ...defaultTaxProfile('italy'), exitTaxAmount: 7000 };

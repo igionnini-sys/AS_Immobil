@@ -1,3 +1,11 @@
+raise RuntimeError(
+    "La vecchia versione Python/Streamlit di Immobiliare è stata disabilitata "
+    "perché conteneva calcoli superati e non più manutenuti. "
+    "Usa la nuova app avviandola con avvia.bat (Windows), ./avvia.sh (Linux) "
+    "oppure `npm run desktop:dev`. "
+    "I sorgenti storici originali restano archiviati in docs/migrazione/legacy-v1.zip."
+)
+
 import numpy as np
 from scipy.optimize import fsolve
 import warnings

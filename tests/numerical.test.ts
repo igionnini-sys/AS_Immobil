@@ -51,6 +51,8 @@ describe('TIR con residuo verificato', () => {
   });
   it('rifiuta una radice arbitraria in presenza di più cambi di segno', () => {
     expect(calculateIrr([-100, 230, -132])).toMatchObject({ value: null, status: 'ambiguous' });
+    expect(calculateIrr([-100, 300, -200])).toMatchObject({ value: null, status: 'ambiguous' });
+    expect(calculateIrr([-100, 150, -50])).toMatchObject({ value: null, status: 'ambiguous' });
   });
   it('con più cambi di segno riporta l’unico TIR positivo se i flussi cumulati cambiano segno una volta', () => {
     const flows = [-100, 50, -10, 80];
@@ -68,7 +70,11 @@ describe('TIR con residuo verificato', () => {
     expect(calculateIrr([-100, 0]).status).toBe('same_sign');
     expect(calculateIrr([100, 110]).status).toBe('same_sign');
     expect(calculateIrr([-100, NaN]).status).toBe('invalid');
-    expect(calculateIrr([-1, 1000]).status).toBe('no_convergence');
+  });
+  it('calcola il TIR anche quando il capitale iniziale è molto basso', () => {
+    expect(calculateIrr([-1, 1000]).value).toBeCloseTo(999, 6);
+    expect(calculateIrr([-10, 0, 10000000]).value).toBeCloseTo(999, 6);
+    expect(calculateIrr([-10, 10000000, 0]).value).toBeCloseTo(999999, 3);
   });
 });
 
@@ -98,6 +104,14 @@ describe('Mutuo con debito residuo', () => {
     expect(mortgageBalance(mortgagePlan(12000, 100, 10)!, 60)).toBeCloseTo(6000, 8);
     expect(mortgagePlan(13000, 100, 10)).toBeNull();
     expect(mortgagePlan(0, 100, 10)).toBeNull();
+  });
+  it('mantiene il debito residuo di un mutuo lungo anche a tassi elevati', () => {
+    const principal = 100000, rate = 0.1, duration = 50;
+    const plan = mortgagePlan(principal, monthlyMortgagePayment(principal, rate * 12, duration), duration)!;
+    // Dodici rate residue: il capitale è il valore attuale della rendita, calcolato rata per rata.
+    const expected = Array.from({ length: 12 }, (_, i) => plan.monthlyPayment / (1 + rate) ** (i + 1)).reduce((a, b) => a + b, 0);
+    expect(mortgageBalance(plan, 588)).toBeCloseTo(expected, 6);
+    expect(mortgageBalance(plan, 600)).toBe(0);
   });
   it('investe solo il capitale proprio ed estingue il debito residuo alla vendita', () => {
     const r = calculateInvestment(leveraged);
@@ -142,6 +156,17 @@ describe('Mutuo con debito residuo', () => {
     expect(issue({ debito_residuo_mutuo: 200000, rata_mutuo_mensile: 5000, anni_restanti_mutuo: 10 })).toEqual(['debito_residuo_mutuo:mortgage']);
     expect(issue({ debito_residuo_mutuo: -1 })).toEqual(['debito_residuo_mutuo:range']);
     expect(issue({ debito_residuo_mutuo: 120000, rata_mutuo_mensile: 1000, anni_restanti_mutuo: 10 })).toEqual([]);
+  });
+  it('accetta mutuo al 100% LTV quando imposte o costi iniziali del mutuo rendono positivo il capitale proprio', () => {
+    const upfront = { ...DEFAULT_PARAMS, debito_residuo_mutuo: 200000, rata_mutuo_mensile: 5000, anni_restanti_mutuo: 10, costi_iniziali_mutuo: 1500 };
+    expect(validateParams(upfront)).toEqual([]);
+    expect(calculateInvestment(upfront).capitale_proprio).toBe(1500);
+    expect(validateParams({ ...upfront, debito_residuo_mutuo: 201500 })).toEqual([{ field: 'debito_residuo_mutuo', code: 'mortgage' }]);
+    const withTax = { ...DEFAULT_PARAMS, debito_residuo_mutuo: 200000, rata_mutuo_mensile: 5000, anni_restanti_mutuo: 10,
+      taxProfile: { ...defaultTaxProfile('italy'), manualPurchaseTax: 5000 } };
+    expect(validateParams(withTax)).toEqual([]);
+    expect(calculateInvestment(withTax).capitale_proprio).toBe(5000);
+    expect(validateParams({ ...withTax, debito_residuo_mutuo: 205000 })).toEqual([{ field: 'debito_residuo_mutuo', code: 'mortgage' }]);
   });
   it('somma perizia e istruttoria ai costi del mutuo e al capitale proprio, non al debito', () => {
     const fee = 1800;

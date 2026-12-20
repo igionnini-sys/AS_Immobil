@@ -1,12 +1,13 @@
 import { acquisitionTax, annualFiscal, fiscalIssues, GERMANY_PRIVATE_SALE_YEARS, germanyPrivateSaleTax2026, italyCapitalGain2026, parseTaxProfile, sectionOf, type FiscalYear, type Section, type TaxProfile } from './fiscal';
 import { calculateIrr, externalContributions } from './cashflow';
+import { mortgagePlan, mortgageBalance } from './mortgage';
 import { BUY_RENT_MODEL_VERSION, parseBuyRent, validateBuyRent, type BuyRentParams } from './buyRent';
 export * from './fiscal';
 export * from './buyRent';
 export * from './cashflow';
 export * from './portfolio';
 export * from './mortgage';
-export const MODEL_VERSION = '3.5.0';
+export const MODEL_VERSION = '3.5.1';
 /** Soglie oltre le quali un'aliquota italiana è probabilmente un errore di inserimento. */
 const ITALY_MAX_IMU_PERMILLE = 11.4, ITALY_MAX_SURTAX_PERCENT = 4.5;
 /** Durata complessiva dei contratti abitativi: 3+2 anni concordato, 4+4 anni libero (L. 431/1998). */
@@ -68,30 +69,6 @@ export const FIELD_RULES: Record<NumericField, { min: number; max: number; integ
 /** Valori dei campi introdotti dopo la migrazione, per gli archivi che non li contengono. */
 const LEGACY_PARAM_DEFAULTS: Partial<Record<NumericField, number>> = { debito_residuo_mutuo: 0, costi_iniziali_mutuo: 0 };
 
-/** Mutuo a rata mensile costante: il tasso è ricavato da debito, rata e mesi residui. */
-export interface MortgagePlan { debt: number; monthlyPayment: number; months: number; monthlyRate: number }
-export function mortgagePlan(debt: number, monthlyPayment: number, years: number): MortgagePlan | null {
-  const months = Math.round(years * 12);
-  if (!(debt > 0) || !(monthlyPayment > 0) || !(months > 0)) return null;
-  const presentValue = (rate: number) => rate === 0 ? monthlyPayment * months : monthlyPayment * (-Math.expm1(-months * Math.log1p(rate)) / rate);
-  // Le rate devono almeno rimborsare il capitale; oltre il 100% mensile il dato è certamente errato.
-  if (presentValue(0) < debt * (1 - 1e-12) || presentValue(1) > debt) return null;
-  let lo = 0, hi = 1;
-  if (presentValue(0) > debt * (1 + 1e-12)) for (let i = 0; i < 200; i++) {
-    const mid = (lo + hi) / 2;
-    if (presentValue(mid) > debt) lo = mid; else hi = mid;
-  } else hi = 0;
-  return { debt, monthlyPayment, months, monthlyRate: (lo + hi) / 2 };
-}
-/** Debito ancora dovuto dopo il numero di mesi indicato. */
-export function mortgageBalance(plan: MortgagePlan, afterMonths: number): number {
-  const k = Math.min(Math.max(0, afterMonths), plan.months), r = plan.monthlyRate;
-  if (k === plan.months) return 0;
-  const growth = Math.expm1(k * Math.log1p(r));
-  const balance = r === 0 ? plan.debt - plan.monthlyPayment * k : plan.debt * (1 + growth) - plan.monthlyPayment * (growth / r);
-  return Math.max(0, balance);
-}
-
 export interface InputIssue { field: keyof InvestmentParams; code: 'range' | 'integer' | 'mode' | 'profile' | 'mortgage' }
 export function validateParams(value: unknown): InputIssue[] {
   const data = value && typeof value === 'object' ? value as Record<string, unknown> : {};
@@ -112,7 +89,12 @@ export function validateParams(value: unknown): InputIssue[] {
   if (debt > 0 && !issues.some(i => ['debito_residuo_mutuo', 'rata_mutuo_mensile', 'anni_restanti_mutuo'].includes(i.field))) {
     const n = (key: string) => typeof data[key] === 'number' ? data[key] as number : NaN;
     const purchase = n('costo_acquisto') + n('costo_ristrutturazione');
-    const cost = (purchase > 0 ? purchase : n('valore_immobile')) + n('commissione_iniziale');
+    const renovationOnly = n('costo_acquisto') === 0 && n('costo_ristrutturazione') > 0;
+    const profile = data.taxProfile !== undefined && !issues.some(i => i.field === 'taxProfile') ? parseTaxProfile(data.taxProfile) : undefined;
+    const purchaseTax = profile && !renovationOnly ? acquisitionTax(profile, n('costo_acquisto') || n('valore_immobile')) : 0;
+    const acquisitionExtras = purchaseTax + (profile?.additionalAcquisitionCosts ?? 0);
+    const upfront = typeof data.costi_iniziali_mutuo === 'number' ? data.costi_iniziali_mutuo : 0;
+    const cost = (purchase > 0 ? purchase : n('valore_immobile')) + n('commissione_iniziale') + acquisitionExtras + upfront;
     if (!mortgagePlan(debt, n('rata_mutuo_mensile'), n('anni_restanti_mutuo')) || !(debt < cost)) issues.push({ field: 'debito_residuo_mutuo', code: 'mortgage' });
   }
   return issues;

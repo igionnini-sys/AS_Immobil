@@ -1,17 +1,26 @@
-from config import setup_page_config
-from ui import render_header, render_footer, render_real_estate_section
-from i18n import get_current_language
-import streamlit as st
+"""Versione legacy Python/Streamlit disabilitata."""
+
+MESSAGE = (
+    "La vecchia versione Python/Streamlit di Immobiliare è stata disabilitata "
+    "perché conteneva calcoli superati e non più manutenuti. "
+    "Usa la nuova app avviandola con avvia.bat (Windows), ./avvia.sh (Linux) "
+    "oppure `npm run desktop:dev`. "
+    "I sorgenti storici originali restano archiviati in docs/migrazione/legacy-v1.zip."
+)
+
 
 def main():
-    # Inizializza la lingua di default se non esiste
-    if 'language' not in st.session_state:
-        st.session_state.language = 'it'
-    
-    setup_page_config()
-    render_header()
-    render_real_estate_section()
-    render_footer()
+    try:
+        from streamlit.runtime.scriptrunner import get_script_run_ctx
+        if get_script_run_ctx() is not None:
+            import streamlit as st
+            st.error(MESSAGE)
+            st.stop()
+            return
+    except ImportError:
+        pass
+    raise SystemExit(MESSAGE)
+
 
 if __name__ == "__main__":
     main()

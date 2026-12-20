@@ -76,6 +76,12 @@ describe('Comprare o affittare: correzioni al foglio', () => {
     expect(r.upfront.mortgageCosts).toBe(0);
     expect(r.years[0]).toMatchObject({ mortgagePayment: 0, interest: 0, interestDeduction: 0, insurance: 100, debt: 0 });
   });
+  it('detrae gli oneri accessori del mutuo anche a tasso zero, solo nell’anno di pagamento', () => {
+    const r = calculateBuyVsRent({ ...base, tasso_mutuo_perc: 0, anni: 2 });
+    expect(r.years[0].interest).toBe(0);
+    expect(r.years[0].interestDeduction).toBeCloseTo((1200 + 1500 + 500) * 0.19, 8);
+    expect(r.years[1].interestDeduction).toBe(0);
+  });
   it('le minusvalenze ETF non producono crediti d’imposta in vendita', () => {
     // Rendimento negativo e risparmio nullo: entrambi vendono quote in perdita.
     const params = { ...base, rendimento_etf_perc: -10, risparmio_annuo: 0, anni: 3 };
@@ -94,6 +100,47 @@ describe('Comprare o affittare: correzioni al foglio', () => {
     expect(r.years[1].rent).toBeCloseTo(16500 * 1.02, 9);
     expect(r.years[1].tenantRegistration).toBeCloseTo(16500 * 1.02 * 0.01, 9);
     expect(calculateBuyVsRent(base).years[1].rent).toBe(16500);
+  });
+  it('non applica inflazione extra al risparmio del primo anno e indicizza il trasloco', () => {
+    const r = calculateBuyVsRent({ ...base, inflazione_perc: 3, anni_cambio_casa: 5, costo_trasloco: 2000, anni: 6 });
+    expect(r.years[0].ownerOutflow + r.years[0].ownerInvested + r.years[0].ownerEtfTax).toBeCloseTo(base.risparmio_annuo, 9);
+    expect(r.years[5].agencyAndMoving).toBeCloseTo(r.years[5].rent / 12 * base.mensilita_agenzia_affitto * 1.22 + 2000 * 1.03 ** 5, 9);
+  });
+  it('applica il minimo di registro di 67 € (33,50 € quota inquilino) al primo anno e ai cambi casa', () => {
+    const r = calculateBuyVsRent({ ...base, cedolare_locatore: false, canone_mensile: 200, crescita_canone_perc: 0, anni_cambio_casa: 3, anni: 4 });
+    expect(r.years.map(y => y.tenantRegistration)).toEqual([33.5, 24, 24, 33.5]);
+  });
+  it('gestisce deficit ETF e risalita da quote negative senza bollo o crediti fiscali negativi', () => {
+    const itShort = calculateBuyVsRent({ ...base, risparmio_annuo: 5000, quota_finanziata_perc: 80, durata_mutuo_anni: 5, inflazione_perc: 0, rendimento_etf_perc: 7, anni: 12 });
+    expect(itShort.warnings).toContain('br_savings_short');
+    for (const y of itShort.years) {
+      expect(Number.isFinite(y.ownerWealth)).toBe(true);
+      expect(y.ownerEtfTax).toBeGreaterThanOrEqual(0);
+      const houseNet = y.propertyValue * (1 - base.costi_vendita_perc / 100) - y.debt;
+      expect(y.ownerWealth - houseNet).toBeLessThanOrEqual(y.ownerPortfolio + 1e-6);
+    }
+    // Verifica la transizione da quote negative a positive senza NaN né corruzione del costo medio.
+    const recover = calculateBuyVsRent({ ...base, risparmio_annuo: 13000, durata_mutuo_anni: 2, quota_finanziata_perc: 10, inflazione_perc: 0, rendimento_etf_perc: 10, anni: 5 });
+    expect(recover.years[1].ownerPortfolio).toBeLessThan(0);
+    expect(recover.years[2].ownerPortfolio).toBeGreaterThan(0);
+    for (const y of recover.years) {
+      expect(Number.isFinite(y.ownerWealth)).toBe(true);
+      expect(y.ownerEtfTax).toBeGreaterThanOrEqual(0);
+      const houseNet = y.propertyValue * (1 - base.costi_vendita_perc / 100) - y.debt;
+      expect(y.ownerWealth - houseNet).toBeLessThanOrEqual(y.ownerPortfolio + 1e-6);
+    }
+    // Anche nel ramo tedesco la liquidazione di quote negative non deve ridurre il debito con imposte negative.
+    const deShort = calculateBuyVsRent({ ...DEFAULT_BUY_RENT_GERMANY, risparmio_annuo: 10000, durata_mutuo_anni: 10, anni: 12 });
+    expect(deShort.warnings).toContain('br_savings_short');
+    for (const y of deShort.years) {
+      expect(Number.isFinite(y.ownerWealth)).toBe(true);
+      const houseNet = y.propertyValue * (1 - DEFAULT_BUY_RENT_GERMANY.costi_vendita_perc / 100) - y.debt;
+      expect(y.ownerWealth - houseNet).toBeLessThanOrEqual(y.ownerPortfolio + 1e-6);
+    }
+  });
+  it('in Germania applica l’IVA del 19% sull’eventuale agenzia di affitto', () => {
+    const deAgency = calculateBuyVsRent({ ...DEFAULT_BUY_RENT_GERMANY, mensilita_agenzia_affitto: 2, anni: 2 });
+    expect(deAgency.years[0].agencyAndMoving).toBeCloseTo(1100 * 2 * 1.19, 9);
   });
   it('se il proprietario non resta mai avanti non c’è anno di pareggio', () => {
     expect(calculateBuyVsRent({ ...base, rivalutazione_perc: 0, canone_mensile: 500, anni: 10 }).breakEvenYear).toBeNull();
@@ -144,6 +191,12 @@ describe('Comprare o affittare: detrazioni italiane', () => {
     const low = first({ detrazione_lavori_auto: false, detrazione_ristrutturazione_perc: 10 });
     expect(low.interestDeduction).toBeCloseTo(760, 9);
     expect(low.renovationDeduction).toBeCloseTo(300, 9);
+  });
+  it('oltre 200.000 € riduce la detrazione del mutuo fino a 440 €', () => {
+    const first = (income: number) => calculateBuyVsRent({ ...base, reddito_imponibile: income, ristrutturazione: 0 }).years[0];
+    expect(first(200000).interestDeduction).toBe(760);
+    expect(first(200001).interestDeduction).toBe(320);
+    expect(first(200001).lostDeductions).toBe(440);
   });
   it('gli scenari precedenti conservano percentuale inserita e detrazioni senza limiti', () => {
     const legacy: Record<string, unknown> = { ...base, abitazione_principale: false };
@@ -207,6 +260,36 @@ describe('Comprare o affittare: Germania', () => {
     expect(validateBuyRent({ ...de, prezzo_valore: true, rendita_catastale: 0 })).toEqual([]);
     const italianNoise = calculateBuyVsRent({ ...de, prima_casa: true, cedolare_locatore: true, imu_permille: 10, polizza_incendio: 500, detrazione_affitto: 300, anni_detrazione_affitto: 10 });
     expect(italianNoise.final.advantage).toBeCloseTo(r.final.advantage, 6);
+  });
+  it('limita la riduzione per lavori energetici al 20% e al massimo di 40.000 €', () => {
+    const capped = calculateBuyVsRent({ ...de, ristrutturazione: 200000, detrazione_ristrutturazione_perc: 100 });
+    expect(capped.renovationRate).toBe(20);
+    expect(capped.years.slice(0, 3).map(y => y.renovationDeduction)).toEqual([14000, 14000, 12000]);
+    expect(capped.warnings).toContain('br_de_renovation_cap');
+  });
+  it('in Germania vende prima le quote ETF più vecchie, con il loro costo fiscale', () => {
+    const params = { ...de, prezzo_acquisto: 10000, quota_finanziata_perc: 0, ristrutturazione: 0,
+      imposta_trasferimento_perc: 0, notaio_acquisto: 0, agenzia_acquisto_perc: 0, spese_condominiali: 0,
+      manutenzione_perc: 0, assicurazione_rc: 0, canone_mensile: 500, mensilita_cauzione: 0,
+      risparmio_annuo: 7000, crescita_canone_perc: 50, inflazione_perc: 0, rendimento_etf_perc: 10,
+      tassazione_etf_perc: 25, teilfreistellung_perc: 0, basiszins_perc: 0, sparerpauschbetrag: 0, anni: 2 };
+    const r = calculateBuyVsRent(params);
+    // 100 quote a 100 €, poi 1.000 € investiti a 110 €. Nell'anno 2 servono 2.000 € netti.
+    const sold = 2000 / (121 - 0.25 * (121 - 100));
+    const oldUnits = 100 - sold, newUnits = 1000 / 110;
+    const gross = (oldUnits + newUnits) * 121;
+    const taxable = oldUnits * 21 + newUnits * 11;
+    expect(r.tenantInitialInvestment).toBe(10000);
+    expect(r.years[1].tenantPortfolio).toBeCloseTo(gross, 8);
+    expect(r.final.tenantWealth).toBeCloseTo(gross - taxable * 0.25, 8);
+    const prepaid = calculateBuyVsRent({ ...params, basiszins_perc: 3.2, sparerpauschbetrag: 100 });
+    // Vorabpauschale sull'acquisto iniziale: 224 €, di cui 100 esenti. Costo fiscale delle quote iniziali 102,24 €.
+    const vpTax = (224 - 100) * 0.25;
+    const taxableOld = 121 - 102.24;
+    const soldAfterVp = (2000 + vpTax) / (121 - 0.25 * taxableOld);
+    const remainingOld = 100 - soldAfterVp;
+    expect(prepaid.final.tenantEtfTax).toBeCloseTo(vpTax, 8);
+    expect(prepaid.final.tenantWealth).toBeCloseTo((remainingOld + newUnits) * 121 - (remainingOld * taxableOld + newUnits * 11) * 0.25, 8);
   });
 });
 

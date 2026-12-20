@@ -3,10 +3,10 @@
  * (o vende quote se manca). A ogni anno si confrontano i patrimoni come se tutto venisse liquidato.
  * Modello derivato dal foglio Comprare_vs_Affittare.xlsx, con regole 2026 per Italia e Germania: fonti e limiti in docs/FISCALITA.md.
  */
-import { italyDeductibleExpenseCap2026, italyDeductionCapacity2026, type ItalyIncomeType } from './fiscal';
-import { monthlyMortgagePayment } from './mortgage';
+import { italyDeductibleExpenseCap2026, italyDeductionCapacity2026, italyLeaseRegistrationShare, type ItalyIncomeType } from './fiscal';
+import { monthlyMortgagePayment, mortgageBalance } from './mortgage';
 
-export const BUY_RENT_MODEL_VERSION = '1.2.0';
+export const BUY_RENT_MODEL_VERSION = '1.2.1';
 export type BuyRentCountry = 'italy' | 'germany';
 
 export interface BuyRentParams {
@@ -204,9 +204,10 @@ const RULES = {
   renovationInstalments: 10, renovationCap: 96000,
   /** §35c EStG: 7% nell'anno di fine lavori e nel successivo, 6% nel terzo, su al massimo 200.000 EUR (riduzione massima 40.000 EUR). */
   germanRenovationShares: [0.35, 0.35, 0.30], germanRenovationCap: 200000,
+  germanRenovationRate: 20,
   /** Metà del registro del 2% sul canone, a carico dell'inquilino. */
   tenantRegistration: 0.01,
-  agencyVat: 1.22, etfStampDuty: 0.002,
+  agencyVatItaly: 1.22, agencyVatGermany: 1.19, etfStampDuty: 0.002,
   /** Plusvalenza su immobili non adibiti ad abitazione principale, venduti entro 5 anni: sostitutiva 26%. */
   capitalGainYears: 5, capitalGainRate: 0.26,
   /** Vorabpauschale: 70% del Basiszins sul valore a inizio anno, al massimo l'aumento di valore dell'anno (§18 InvStG). */
@@ -247,58 +248,123 @@ export interface BuyRentResult {
 export interface BuyRentOptions { excelParity?: boolean }
 
 interface EtfTaxRules { rate: number; stampDuty: number; exemption: number; baseRate: number; allowance: number; signedGain: boolean }
-/** ETF ad accumulazione con costo medio di carico. Italia: bollo annuo e 26% sulle plusvalenze realizzate.
- * Germania: Teilfreistellung, Sparerpauschbetrag annuo e Vorabpauschale tassata a inizio dell'anno successivo,
- * che aumenta il costo fiscale. Le minusvalenze non generano crediti d'imposta. */
+/** Conto italiano: costo medio di carico, bollo annuo e imposta sulle plusvalenze realizzate. */
 class EtfAccount {
-  units: number; cost = 100; private pendingVp = 0; private allowanceLeft = 0;
+  units: number; cost = 100;
   constructor(initial: number, private rules: EtfTaxRules) { this.units = initial / 100; }
   /** Imposte da pagare a inizio anno, sottratte dal risparmio dell'anno. */
   startYear(previousPrice: number): number {
-    this.allowanceLeft = this.rules.allowance;
-    if (this.rules.stampDuty > 0) return this.units * previousPrice * this.rules.stampDuty;
-    const taxable = this.pendingVp * (1 - this.rules.exemption), covered = Math.min(this.allowanceLeft, taxable);
-    this.allowanceLeft -= covered;
-    if (this.units > 0) this.cost = (this.units * this.cost + this.pendingVp) / this.units;
-    this.pendingVp = 0;
-    return this.rules.rate * (taxable - covered);
+    return Math.max(0, this.units) * previousPrice * this.rules.stampDuty;
   }
   /** Acquisto o vendita al prezzo di fine anno; in vendita si incassa al netto dell'imposta sulla plusvalenza. */
   trade(amount: number, price: number) {
+    if (amount === 0) return;
     if (amount > 0) {
+      if (this.units < 0) {
+        this.units += amount / price;
+        this.cost = price;
+        return;
+      }
       const units = this.units + amount / price;
       this.cost = (this.units * this.cost + amount) / units; this.units = units;
       return;
     }
-    const needed = -amount, gain = this.rules.signedGain ? price - this.cost : Math.max(0, price - this.cost);
-    const taxable = gain * (1 - this.rules.exemption);
-    let sold = needed / price;
-    if (taxable > 0 && sold * taxable > this.allowanceLeft) {
-      sold = (needed - this.rules.rate * this.allowanceLeft) / (price - this.rules.rate * taxable);
-      this.allowanceLeft = 0;
-    } else if (taxable > 0) this.allowanceLeft -= sold * taxable;
-    else sold = needed / (price - this.rules.rate * taxable);
-    this.units -= sold;
+    const needed = -amount;
+    if (!this.rules.signedGain) {
+      if (this.units <= 0) {
+        this.units -= needed / price;
+        return;
+      }
+      const netAvailable = this.liquidation(price);
+      if (needed >= netAvailable) {
+        this.units = -(needed - netAvailable) / price;
+        this.cost = price;
+        return;
+      }
+    }
+    const gain = this.rules.signedGain ? price - this.cost : Math.max(0, price - this.cost);
+    this.units -= needed / (price - this.rules.rate * gain);
   }
-  /** Vorabpauschale dell'anno sulle quote tenute dall'inizio alla fine dell'anno. */
-  endYear(startPrice: number, price: number, unitsAtStart: number) {
-    if (this.rules.baseRate <= 0) return;
-    const perUnit = Math.min(startPrice * this.rules.baseRate * RULES.vorabpauschaleShare, Math.max(0, price - startPrice));
-    this.pendingVp = perUnit * Math.max(0, Math.min(unitsAtStart, this.units));
-  }
-  /** Valore netto se tutto fosse venduto ora: la Vorabpauschale dell'anno non è dovuta sulle quote vendute. */
+  /** Valore netto se tutto fosse venduto ora. */
   liquidation(price: number): number {
-    const taxable = Math.max(0, price - this.cost) * this.units * (1 - this.rules.exemption);
-    return this.units * price - this.rules.rate * (taxable > 0 ? Math.max(0, taxable - this.allowanceLeft) : taxable);
+    if (this.units <= 0) return this.units * price;
+    const taxable = Math.max(0, price - this.cost) * this.units;
+    return this.units * price - this.rules.rate * taxable;
   }
 }
 
-/** Debito residuo dopo k rate mensili. */
-function balance(loan: number, annualRate: number, payment: number, k: number): number {
-  const r = annualRate / 12;
-  if (r === 0) return loan - payment * k;
-  const growth = Math.expm1(k * Math.log1p(r));
-  return loan * (1 + growth) - payment * (growth / r);
+/** Conto tedesco: le quote più vecchie sono cedute per prime (§20 c. 4 EStG).
+ * Ogni lotto conserva il suo costo fiscale, aumentato delle Vorabpauschalen già conteggiate (§19 InvStG). */
+class GermanEtfAccount {
+  private lots: { units: number; cost: number; pendingVp: number }[] = [];
+  private deficit = 0;
+  private allowanceLeft = 0;
+
+  constructor(initial: number, private rules: EtfTaxRules) {
+    if (initial > 0) this.lots.push({ units: initial / 100, cost: 100, pendingVp: 0 });
+    else this.deficit = -initial / 100;
+  }
+
+  get units(): number { return this.lots.reduce((sum, lot) => sum + lot.units, 0) - this.deficit; }
+
+  startYear(): number {
+    let taxable = 0;
+    for (const lot of this.lots) {
+      taxable += lot.units * lot.pendingVp * (1 - this.rules.exemption);
+      lot.cost += lot.pendingVp;
+      lot.pendingVp = 0;
+    }
+    this.allowanceLeft = Math.max(0, this.rules.allowance - taxable);
+    return this.rules.rate * Math.max(0, taxable - this.rules.allowance);
+  }
+
+  private taxablePerUnit(price: number, cost: number): number {
+    return Math.max(0, price - cost) * (1 - this.rules.exemption);
+  }
+
+  trade(amount: number, price: number) {
+    if (amount >= 0) {
+      const covered = Math.min(this.deficit, amount / price);
+      this.deficit -= covered;
+      const purchased = amount / price - covered;
+      if (purchased > 0) this.lots.push({ units: purchased, cost: price, pendingVp: 0 });
+      return;
+    }
+    let needed = -amount;
+    while (needed > 0 && this.lots.length) {
+      const lot = this.lots[0], taxable = this.taxablePerUnit(price, lot.cost);
+      const netAvailable = lot.units * price - this.rules.rate * Math.max(0, lot.units * taxable - this.allowanceLeft);
+      if (needed >= netAvailable) {
+        needed -= netAvailable;
+        this.allowanceLeft = Math.max(0, this.allowanceLeft - lot.units * taxable);
+        this.lots.shift();
+      } else {
+        const sold = needed / price * taxable <= this.allowanceLeft
+          ? needed / price : (needed - this.rules.rate * this.allowanceLeft) / (price - this.rules.rate * taxable);
+        lot.units -= sold;
+        if (lot.units <= 0) this.lots.shift();
+        this.allowanceLeft = Math.max(0, this.allowanceLeft - sold * taxable);
+        needed = 0;
+      }
+    }
+    this.deficit += needed / price;
+  }
+
+  endYear(startPrice: number, price: number, unitsAtStart: number) {
+    const vp = Math.min(startPrice * this.rules.baseRate * RULES.vorabpauschaleShare, Math.max(0, price - startPrice));
+    let held = Math.max(0, unitsAtStart);
+    // Gli acquisti sono a fine anno: la Vorabpauschale riguarda le quote già detenute a inizio anno.
+    for (const lot of this.lots) {
+      const eligible = Math.min(held, lot.units);
+      lot.pendingVp = vp * (eligible / lot.units);
+      held -= eligible;
+    }
+  }
+
+  liquidation(price: number): number {
+    const taxable = this.lots.reduce((sum, lot) => sum + lot.units * this.taxablePerUnit(price, lot.cost), 0);
+    return this.units * price - this.rules.rate * Math.max(0, taxable - this.allowanceLeft);
+  }
 }
 
 export function calculateBuyVsRent(input: BuyRentParams, options: BuyRentOptions = {}): BuyRentResult {
@@ -308,6 +374,7 @@ export function calculateBuyVsRent(input: BuyRentParams, options: BuyRentOptions
   const rate = pct(p.tasso_mutuo_perc), mortgageYears = p.durata_mutuo_anni;
   const loan = p.prezzo_acquisto * pct(p.quota_finanziata_perc);
   const payment = monthlyMortgagePayment(loan, rate, mortgageYears);
+  const plan = { debt: loan, monthlyPayment: payment, months: mortgageYears * 12, monthlyRate: rate / 12 };
   // In Germania il confronto riguarda la casa abitata dal proprietario: nessuna Spekulationssteuer alla vendita (§23 EStG).
   const mainResidence = italy ? p.abitazione_principale : true;
 
@@ -332,42 +399,55 @@ export function calculateBuyVsRent(input: BuyRentParams, options: BuyRentOptions
   const fiscalCost = p.prezzo_acquisto + registration + vat + mortgageAndCadastral + stampAndMortgageFee + transferTax + p.notaio_acquisto + agency + p.ristrutturazione;
   const renovationBase = parity ? p.ristrutturazione : Math.min(p.ristrutturazione, italy ? RULES.renovationCap : RULES.germanRenovationCap);
   const statutoryRate = italyRenovationRate(p.anno_lavori, mainResidence);
-  const renovationRate = italy && p.detrazione_lavori_auto ? statutoryRate : p.detrazione_ristrutturazione_perc;
+  const renovationRate = italy
+    ? (p.detrazione_lavori_auto ? statutoryRate : p.detrazione_ristrutturazione_perc)
+    : Math.min(p.detrazione_ristrutturazione_perc, RULES.germanRenovationRate);
   // Italia: spesa detraibile dell'anno, interessi dell'abitazione principale e rata dei lavori, e quanto se ne può usare davvero.
   // Il reddito resta costante come le regole. Parte oltre il limite di spesa: il contribuente rinuncia a quella con l'aliquota minore.
   const limited = italy && p.limita_detrazioni && !parity;
   const expenseCap = limited ? italyDeductibleExpenseCap2026(p.reddito_imponibile, p.figli_a_carico) : Infinity;
   const capacity = limited ? italyDeductionCapacity2026(p.tipo_reddito, p.reddito_imponibile) : Infinity;
+  // Art. 16-ter c. 5-bis TUIR: riduzione 2026 degli oneri al 19%, con le altre spese personali escluse dal modello.
+  const creditReduction = limited && p.reddito_imponibile > 200000 ? 440 : 0;
   const italianDeductions = (year: number, interest: number) => {
-    const interestExpense = mainResidence ? Math.min(interest, RULES.interestDeductionCap) : 0;
+    // Oneri accessori del mutuo detraibili nell'anno di pagamento, entro lo stesso tetto degli interessi.
+    const loanFees = year === 1 && !parity ? mortgageCosts + mortgageSubstituteTax : 0;
+    const interestExpense = mainResidence ? Math.min(interest + loanFees, RULES.interestDeductionCap) : 0;
     const worksExpense = year <= RULES.renovationInstalments ? renovationBase / RULES.renovationInstalments : 0;
     const interestRate = RULES.interestDeductionRate, worksRate = pct(renovationRate);
     const full = interestExpense * interestRate + worksExpense * worksRate;
-    const worksFirst = worksRate >= interestRate;
-    const works = Math.min(worksExpense, worksFirst ? expenseCap : Math.max(0, expenseCap - interestExpense));
-    const mortgage = Math.min(interestExpense, worksFirst ? Math.max(0, expenseCap - worksExpense) : expenseCap);
-    const interestDeduction = Math.min(capacity, mortgage * interestRate);
-    const renovationDeduction = Math.min(capacity - interestDeduction, works * worksRate);
+    const credits = (worksFirst: boolean) => {
+      const works = Math.min(worksExpense, worksFirst ? expenseCap : Math.max(0, expenseCap - interestExpense));
+      const mortgage = Math.min(interestExpense, worksFirst ? Math.max(0, expenseCap - worksExpense) : expenseCap);
+      const interest = Math.max(0, mortgage * interestRate - creditReduction);
+      const interestDeduction = Math.min(capacity, interest);
+      const renovationDeduction = Math.min(capacity - interestDeduction, works * worksRate);
+      return { interestDeduction, renovationDeduction };
+    };
+    const worksPriority = credits(true), mortgagePriority = credits(false);
+    const total = (c: typeof worksPriority) => c.interestDeduction + c.renovationDeduction;
+    const { interestDeduction, renovationDeduction } = total(worksPriority) >= total(mortgagePriority) ? worksPriority : mortgagePriority;
     return { interestDeduction, renovationDeduction, lostDeductions: limited ? full - interestDeduction - renovationDeduction : 0 };
   };
-  const germanRenovationCredit = (year: number) => renovationBase * pct(p.detrazione_ristrutturazione_perc) * (RULES.germanRenovationShares[year - 1] ?? 0);
+  const germanRenovationCredit = (year: number) => renovationBase * pct(renovationRate) * (RULES.germanRenovationShares[year - 1] ?? 0);
   const imu = italy && !mainResidence ? p.rendita_catastale * RULES.revaluation * RULES.imuCoefficient * p.imu_permille / 1000 : 0;
   const tenantPaysCondo = !italy || (p.condominio_inquilino && !parity);
 
   const etfRules: EtfTaxRules = italy
     ? { rate: pct(p.tassazione_etf_perc), stampDuty: RULES.etfStampDuty, exemption: 0, baseRate: 0, allowance: 0, signedGain: parity }
     : { rate: pct(p.tassazione_etf_perc), stampDuty: 0, exemption: pct(p.teilfreistellung_perc), baseRate: pct(p.basiszins_perc), allowance: p.sparerpauschbetrag, signedGain: false };
-  const owner = new EtfAccount(0, etfRules), tenant = new EtfAccount(tenantInitialInvestment, etfRules);
+  const Account = italy ? EtfAccount : GermanEtfAccount;
+  const owner = new Account(0, etfRules), tenant = new Account(tenantInitialInvestment, etfRules);
   let rent = 0, shortfall = tenantInitialInvestment < 0, previousPrice = 100;
   const years: BuyRentYear[] = [];
   for (let year = 1; year <= p.anni; year++) {
-    const index = inflation ** (year - 1), budget = p.risparmio_annuo * inflation ** year;
+    const index = inflation ** (year - 1), budget = p.risparmio_annuo * (parity ? inflation ** year : index);
     const price = 100 * (1 + pct(p.rendimento_etf_perc)) ** year;
     const propertyValue = p.prezzo_acquisto * (1 + pct(p.rivalutazione_perc)) ** year;
     const paying = year <= mortgageYears && loan > 0;
     const mortgagePayment = paying ? payment * 12 : 0;
-    const debt = !paying || year >= mortgageYears ? 0 : Math.max(0, balance(loan, rate, payment, 12 * year));
-    const interest = paying ? mortgagePayment - (balance(loan, rate, payment, 12 * (year - 1)) - (year >= mortgageYears ? 0 : balance(loan, rate, payment, 12 * year))) : 0;
+    const debt = paying ? mortgageBalance(plan, 12 * year) : 0;
+    const interest = paying ? Math.max(0, mortgagePayment - (mortgageBalance(plan, 12 * (year - 1)) - debt)) : 0;
     // In Germania gli interessi del mutuo sulla casa abitata non sono deducibili.
     const { interestDeduction, renovationDeduction, lostDeductions } = italy ? italianDeductions(year, interest)
       : { interestDeduction: 0, renovationDeduction: germanRenovationCredit(year), lostDeductions: 0 };
@@ -382,16 +462,21 @@ export function calculateBuyVsRent(input: BuyRentParams, options: BuyRentOptions
     const marketRent = p.canone_mensile * 12 * (1 + pct(p.crescita_canone_perc)) ** (year - 1);
     const moving = (year - 1) % p.anni_cambio_casa === 0;
     rent = !italy || !p.cedolare_locatore || moving ? marketRent : rent;
-    const tenantRegistration = italy && !p.cedolare_locatore ? rent * RULES.tenantRegistration : 0;
-    const agencyAndMoving = moving ? rent / 12 * p.mensilita_agenzia_affitto * RULES.agencyVat + (year > 1 ? p.costo_trasloco : 0) : 0;
+    const tenantRegistration = italy && !p.cedolare_locatore
+      ? (parity ? rent * RULES.tenantRegistration : italyLeaseRegistrationShare(rent, moving, false))
+      : 0;
+    const agencyVat = italy ? RULES.agencyVatItaly : RULES.agencyVatGermany;
+    const agencyAndMoving = moving
+      ? rent / 12 * p.mensilita_agenzia_affitto * agencyVat + (year > 1 ? p.costo_trasloco * (parity ? 1 : index) : 0)
+      : 0;
     const rentDeduction = italy && year <= p.anni_detrazione_affitto ? p.detrazione_affitto : 0;
     const tenantCondo = tenantPaysCondo ? condo : 0;
     const tenantOutflow = rent + tenantRegistration + agencyAndMoving - rentDeduction + tenantCondo;
 
-    const step = (account: EtfAccount, outflow: number) => {
+    const step = (account: EtfAccount | GermanEtfAccount, outflow: number) => {
       const tax = account.startYear(previousPrice), invested = budget - outflow - tax, unitsAtStart = account.units;
       account.trade(invested, price);
-      account.endYear(previousPrice, price, unitsAtStart);
+      if (account instanceof GermanEtfAccount) account.endYear(previousPrice, price, unitsAtStart);
       if (account.units < 0) shortfall = true;
       return { tax, invested };
     };
@@ -428,7 +513,7 @@ export function calculateBuyVsRent(input: BuyRentParams, options: BuyRentOptions
     if (years.some(y => y.lostDeductions > 0.005)) warnings.push('br_deductions_limited');
   } else if (p.detrazione_ristrutturazione_perc > 0 && p.ristrutturazione > 0) {
     warnings.push('br_de_renovation');
-    if (p.ristrutturazione > RULES.germanRenovationCap) warnings.push('br_de_renovation_cap');
+    if (p.ristrutturazione > RULES.germanRenovationCap || p.detrazione_ristrutturazione_perc > RULES.germanRenovationRate) warnings.push('br_de_renovation_cap');
   }
   return { modelVersion: BUY_RENT_MODEL_VERSION, country: p.country, warnings, renovationRate, loan, monthlyPayment: payment,
     upfront: { registration, vat, mortgageAndCadastral, stampAndMortgageFee, mortgageSubstituteTax, transferTax, taxes,

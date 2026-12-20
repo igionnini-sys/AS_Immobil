@@ -2,7 +2,7 @@
 
 Calcolatore di investimenti immobiliari offline, convertito da Python/Streamlit a Node.js e TypeScript. Interfaccia React condivisa, Electron per Windows/Linux e Capacitor per Android.
 
-Sono implementati i 19 parametri originali, simulazione annuale, rivalutazione, inflazione, costi, mutuo, commissioni, CAGR, TIR, ROI e ROE, italiano/inglese, salvataggio automatico della bozza, scenari con nome, backup e import/export JSON. La versione desktop è `0.2.1`, con modello `3.5.0`; l'ultima build Android è `0.2.0`.
+Sono implementati i 19 parametri originali, simulazione annuale, rivalutazione, inflazione, costi, mutuo, commissioni, CAGR, TIR, ROI e ROE, italiano/inglese, salvataggio automatico della bozza, scenari con nome, backup e import/export JSON. La versione desktop è `0.2.1`, con modello `3.5.1`; l'ultima build Android è `0.2.0`.
 
 ## Procedura guidata
 
@@ -108,4 +108,4 @@ Il motore ricostruisce il piano di ammortamento a rata costante quando sono indi
 
 ## Riferimento Python
 
-I sorgenti originali sono conservati e la copia verificata `docs/migrazione/legacy-v1.zip` permette di ricostruire la versione iniziale. Per avviarla: `python -m streamlit run REIT.py` dopo aver installato `requirements.txt`. La baseline originale non è stata rigenerata durante il porting.
+La vecchia versione Python/Streamlit (`REIT.py` e `calcoli.py`) è stata disabilitata perché conteneva calcoli superati e non più manutenuti. I sorgenti storici originali restano archiviati esclusivamente come riferimento in `docs/migrazione/legacy-v1.zip`. La baseline originale non è stata rigenerata durante il porting.

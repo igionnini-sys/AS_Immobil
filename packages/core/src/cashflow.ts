@@ -12,7 +12,7 @@ function norstromUnique(flows: readonly number[]): boolean {
   let total = 0;
   const signs: number[] = [];
   for (const flow of flows) { total += flow; if (total !== 0) signs.push(Math.sign(total)); }
-  if (signs[0] !== -1) return false;
+  if (signs[0] !== -1 || total <= 0) return false;
   let changes = 0;
   for (let i = 1; i < signs.length; i++) if (signs[i] !== signs[i - 1]) changes++;
   return changes === 1;
@@ -28,16 +28,29 @@ export function calculateIrr(flows: readonly number[]): IrrResult {
   // Con più variazioni si accetta solo il caso di Norström e si cerca la radice sopra zero.
   const positiveOnly = changes > 1;
   if (positiveOnly && !norstromUnique(flows)) return absent('ambiguous');
-  let lo = positiveOnly ? 0 : -0.999999999, hi = 10;
-  let left = npv(lo, flows), right = npv(hi, flows);
+  // Cerchiamo anche rendimenti superiori al 1000%, possibili con capitale proprio molto basso.
+  // Gli zeri iniziali/finali non modificano le radici, ma possono nascondere il segno del VAN a tassi estremi.
+  const first = flows.findIndex(v => v !== 0);
+  let last = flows.length - 1;
+  while (flows[last] === 0) last--;
+  const relevant = flows.slice(first, last + 1);
+  const absolute = relevant.map(Math.abs);
+  const evaluate = (rate: number) => npv(rate, relevant);
+  let lo = positiveOnly ? 0 : -1 + Number.EPSILON / 2, hi = 10;
+  let left = evaluate(lo), right = evaluate(hi);
+  while (Math.sign(left) === Math.sign(right) && hi < Number.MAX_VALUE / 2 && Math.sign(right) !== Math.sign(relevant[0])) {
+    hi = hi * 2 + 1;
+    right = evaluate(hi);
+  }
   if (left === 0) return { value: lo, status: 'ok', residual: 0, ...(positiveOnly ? { positiveOnly } : {}) };
   if (Number.isNaN(left) || Number.isNaN(right) || Math.sign(left) === Math.sign(right)) return absent('no_convergence');
-  const tolerance = 1e-10 * Math.max(1, flows.reduce((s, v) => s + Math.abs(v), 0));
-  for (let i = 0; i < 256; i++) {
-    const mid = (lo + hi) / 2, residual = npv(mid, flows);
-    if (Number.isFinite(residual) && Math.abs(residual) <= tolerance && hi - lo <= 1e-10) {
-      return { value: mid, status: 'ok', residual, ...(positiveOnly ? { positiveOnly } : {}) };
+  for (let i = 0; i < 2048; i++) {
+    const mid = lo + (hi - lo) / 2, residual = evaluate(mid);
+    const scale = npv(mid, absolute);
+    if (Number.isFinite(residual) && Number.isFinite(scale) && Math.abs(residual) <= 1e-10 * scale && hi - lo <= 1e-10 * (1 + mid)) {
+      return { value: mid, status: 'ok', residual: npv(mid, flows), ...(positiveOnly ? { positiveOnly } : {}) };
     }
+    if (mid === lo || mid === hi) break;
     if (Math.sign(residual) === Math.sign(left)) { lo = mid; left = residual; }
     else { hi = mid; right = residual; }
   }

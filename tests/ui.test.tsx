@@ -169,7 +169,7 @@ describe('Comprare o affittare', () => {
       const archive = parseArchive(mocks.files.get('archive')!);
       expect(archive.preferences.section).toBe('buy_rent_italy');
       expect(archive.draft!.inputs).toMatchObject({ kind: 'buy_rent', country: 'italy', prezzo_acquisto: 300000, quota_finanziata_perc: 0 });
-      expect(archive.scenarios[0]).toMatchObject({ name: 'Casa in contanti', modelVersion: '1.2.0' });
+      expect(archive.scenarios[0]).toMatchObject({ name: 'Casa in contanti', modelVersion: '1.2.1' });
     });
   });
   it('calcola la percentuale dei lavori e limita le detrazioni al reddito indicato', async () => {
@@ -187,7 +187,7 @@ describe('Comprare o affittare', () => {
     expect(screen.getByRole('spinbutton', { name: /Figli a carico/ })).toBeTruthy();
     fireEvent.change(screen.getByRole('spinbutton', { name: /Reddito imponibile di chi detrae/ }), { target: { value: '10000' } });
     await user.click(screen.getByRole('button', { name: 'Calcola il confronto' }));
-    expect(screen.getByText(/Una parte delle detrazioni su interessi e lavori va persa/)).toBeTruthy();
+    expect(screen.getByText(/Una parte delle detrazioni su interessi, oneri del mutuo e lavori va persa/)).toBeTruthy();
     expect(screen.getByText(/lavori pagati nel 2027 è usata la legge vigente/)).toBeTruthy();
     expect(screen.getByRole('columnheader', { name: 'Detrazioni perse' })).toBeTruthy();
     // Senza calcolo automatico torna la percentuale inserita; senza limite spariscono i dati sul reddito.

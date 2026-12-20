@@ -243,11 +243,11 @@ export function italyCapitalGain2026(profile: ItalyProfile, input: {
   const recentPurchase = owned <= ITALY_CAPITAL_GAIN_YEARS, recentWorks = profile.superbonus && sinceWorks <= ITALY_SUPERBONUS_GAIN_YEARS;
   if (profile.capitalGainExempt || !(recentPurchase || recentWorks)) return null;
   const original = profile.yearsAlreadyOwned > 0 && profile.originalTaxCost > 0;
-  const purchase = original ? profile.originalTaxCost : input.purchasePrice;
-  // Lett. b-bis: oltre 5 anni dall'acquisto il costo è rivalutato con l'indice ISTAT, qui con l'inflazione dello scenario.
+  const purchase = original ? profile.originalTaxCost : input.purchasePrice + input.purchaseCosts;
+  // Lett. b-bis: oltre 5 anni dall'acquisto prezzo e costi inerenti sono rivalutati con l'inflazione dello scenario.
   const revalued = recentPurchase ? purchase : purchase * Math.max(1, input.inflation ** owned);
   const recognisedWorks = recentWorks && sinceWorks > ITALY_SUPERBONUS_COST_YEARS ? profile.superbonusTransferredCosts * 0.5 : 0;
-  const taxBasis = revalued + (original ? 0 : input.purchaseCosts) + input.renovation + recognisedWorks;
+  const taxBasis = revalued + input.renovation + recognisedWorks;
   const gain = Math.max(0, input.netSalePrice - taxBasis);
   const ordinary = profile.regime === 'ordinary';
   const irpefIncome = input.lastYear.vacantTaxableIncome + (ordinary ? input.lastYear.taxableRentalIncome : 0);
